@@ -26,7 +26,7 @@ export function sameJiraSource(a: JiraSource, b: JiraSource): boolean {
   return a.cloudId === b.cloudId && a.projectId === b.projectId
 }
 
-export async function resolveJiraCloudId(config: IntegrationConfig): Promise<string> {
+async function resolveJiraCloudId(config: IntegrationConfig): Promise<string> {
   const url = new URL(site(config))
   if (url.origin === 'https://api.atlassian.com') {
     const cloudId = gatewayPath.exec(url.pathname)?.[1]

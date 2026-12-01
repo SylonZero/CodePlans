@@ -29,12 +29,12 @@ const connect = () => createIntegration({
   config: { repo: 'AP', baseUrl: site, productId: F.productShared },
 })
 
-function mockJira(search: (url: URL) => Response | Promise<Response> = () => page()) {
+function mockJira(search: (url: URL) => Response | Promise<Response> = () => page(), apProjectId = '10001') {
   const fetchMock = vi.fn(async (input: URL) => {
     const url = new URL(input)
     if (url.pathname === '/_edge/tenant_info') return Response.json({ cloudId })
     const project = /\/rest\/api\/3\/project\/([^/]+)$/.exec(url.pathname)?.[1]
-    if (project) return authenticatedJson({ id: project === 'RT' ? '10002' : '10001' })
+    if (project) return authenticatedJson({ id: project === 'RT' ? '10002' : apProjectId })
     if (url.pathname.endsWith('/rest/api/3/search/jql')) return search(url)
     throw new Error(`Unexpected Jira URL ${url}`)
   })
@@ -88,7 +88,7 @@ describe('Jira sync checkpoint', () => {
     expect(await mirroredItems(connection.id)).toEqual([])
   })
 
-  it('does not advance the checkpoint when imported records cannot be saved', async () => {
+  it('rolls back the source transition and checkpoint when imported records cannot be saved', async () => {
     const connection = await connect()
     mockJira()
     await syncConnection(connection.id)
@@ -96,13 +96,17 @@ describe('Jira sync checkpoint', () => {
     expect(before?.lastSyncAt).toBeInstanceOf(Date)
 
     const invalidIssue = { ...issue, id: '71235', fields: { ...issue.fields, summary: null } }
-    mockJira(() => authenticatedJson({ issues: [issue, invalidIssue], isLast: true }))
+    mockJira(() => authenticatedJson({ issues: [issue, invalidIssue], isLast: true }), '10003')
     expect((await syncConnection(connection.id)).error).toBeTruthy()
-    expect(await reload(connection.id)).toMatchObject({ status: 'error', lastSyncAt: before?.lastSyncAt })
+    expect(await reload(connection.id)).toMatchObject({
+      status: 'error',
+      config: before?.config,
+      lastSyncAt: before?.lastSyncAt,
+    })
     expect(await mirroredItems(connection.id)).toEqual([])
   })
 
-  it('uses the checkpoint on legacy connections and records their source after a verified sync', async () => {
+  it('uses the checkpoint and records the source on a legacy connection without mirrors', async () => {
     const connection = await connect()
     await db.update(integrations).set({ lastSyncAt: new Date('2025-04-01T00:00:00Z') })
       .where(eq(integrations.id, connection.id))
@@ -111,6 +115,50 @@ describe('Jira sync checkpoint', () => {
     await syncConnection(connection.id)
     expect(search.mock.calls[0][0].searchParams.get('jql')).toContain('AND updated >= "2025-04-01 00:00"')
     expect((await reload(connection.id))?.config).toMatchObject({ jiraSource: { cloudId, projectId: '10001' } })
+  })
+
+  it('blocks a legacy connection edit when its project key now resolves to another project', async () => {
+    mockJira(() => page([issue]))
+    const connection = await connect()
+    await syncConnection(connection.id)
+    await db.update(integrations).set({ config: connection.config }).where(eq(integrations.id, connection.id))
+    const before = await reload(connection.id)
+    expect(before?.lastSyncAt).toBeInstanceOf(Date)
+
+    // Both endpoints now resolve AP to the replacement project, even with
+    // working credentials. Neither can establish which project was mirrored.
+    mockJira(() => page(), '10003')
+    await expect(updateIntegration(connection.id, { config: { baseUrl: gateway } }))
+      .rejects.toBeInstanceOf(IntegrationScopeChangeError)
+    expect(await reload(connection.id)).toMatchObject({
+      config: before?.config,
+      lastSyncAt: before?.lastSyncAt,
+    })
+    expect(await mirroredItems(connection.id)).toMatchObject([{ externalId: issue.id }])
+  })
+
+  it('leaves the historical source unbound when a legacy connection already has mirrors', async () => {
+    mockJira(() => page([issue]))
+    const connection = await connect()
+    await syncConnection(connection.id)
+    await db.update(integrations).set({ config: connection.config }).where(eq(integrations.id, connection.id))
+
+    expect(await syncConnection(connection.id)).toMatchObject({ unchanged: 1 })
+    expect((await reload(connection.id))?.config).toEqual(connection.config)
+    await expect(updateIntegration(connection.id, { config: { baseUrl: gateway } }))
+      .rejects.toBeInstanceOf(IntegrationScopeChangeError)
+  })
+
+  it('clears the checkpoint when an empty legacy connection changes its URL without a recorded source', async () => {
+    const connection = await connect()
+    await db.update(integrations).set({ lastSyncAt: new Date('2025-04-01T00:00:00Z') })
+      .where(eq(integrations.id, connection.id))
+    mockJira()
+    await updateIntegration(connection.id, { config: { baseUrl: gateway } })
+    expect(await reload(connection.id)).toMatchObject({
+      lastSyncAt: null,
+      config: expect.objectContaining({ baseUrl: gateway, jiraSource: { cloudId, projectId: '10001' } }),
+    })
   })
 
   it('keeps the checkpoint on credential, project key, and equivalent API URL edits', async () => {
@@ -187,5 +235,50 @@ describe('Jira sync checkpoint', () => {
       lastSyncAt: null,
       config: expect.objectContaining({ jiraSource: { cloudId, projectId: '10002' } }),
     })
+  })
+
+  it('retries a source transition after credentials change between the item write and checkpoint update', async () => {
+    mockJira()
+    const connection = await connect()
+    expect((await syncConnection(connection.id)).error).toBeUndefined()
+    expect((await reload(connection.id))?.lastSyncAt).toBeInstanceOf(Date)
+
+    const reconciliationStarted = Promise.withResolvers<void>()
+    const reconciliationResponse = Promise.withResolvers<Response>()
+    mockJira((url) => {
+      if (url.searchParams.get('jql') === 'project = 10003') {
+        reconciliationStarted.resolve()
+        return reconciliationResponse.promise
+      }
+      return page([issue])
+    }, '10003')
+
+    const sync = syncConnection(connection.id)
+    await Promise.race([reconciliationStarted.promise, sync.then(() => {
+      throw new Error('Expected reconciliation to start before the sync finished')
+    })])
+    try {
+      expect(await reload(connection.id)).toMatchObject({
+        lastSyncAt: null,
+        config: expect.objectContaining({ jiraSource: { cloudId, projectId: '10003' } }),
+      })
+      expect(await mirroredItems(connection.id)).toMatchObject([{ externalId: issue.id }])
+      await updateIntegration(connection.id, {
+        token: 'user@example.test:rotated-token',
+        config: { repo: 'AP', baseUrl: site, productId: F.productShared },
+      })
+    } finally {
+      reconciliationResponse.resolve(page([issue]))
+      await sync
+    }
+    expect((await sync).error).toMatch(/connection changed during sync/i)
+    expect((await reload(connection.id))?.lastSyncAt).toBeNull()
+
+    const search = vi.fn<(url: URL) => Response>(() => page([issue]))
+    mockJira(search, '10003')
+    expect(await syncConnection(connection.id)).toMatchObject({ unchanged: 1, created: 0 })
+    expect(search.mock.calls[0][0].searchParams.get('jql')).toBe('project = 10003 ORDER BY updated DESC')
+    expect((await reload(connection.id))?.lastSyncAt).toBeInstanceOf(Date)
+    expect(await mirroredItems(connection.id)).toHaveLength(1)
   })
 })

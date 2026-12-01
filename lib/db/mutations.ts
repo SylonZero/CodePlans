@@ -844,7 +844,7 @@ export { IntegrationScopeChangeError } from './integration-scope'
 
 async function jiraScopeEdit(existing: IntegrationRow, next: IntegrationConfig, data: UpdateIntegrationData) {
   const { resolveConnectionToken } = await import('@/lib/integrations/secrets')
-  const { resolveJiraSource, resolveJiraCloudId, sameJiraSource } = await import('@/lib/integrations/jira')
+  const { resolveJiraSource, sameJiraSource } = await import('@/lib/integrations/jira')
   const before = existing.config as IntegrationConfig
   const token = data.token || resolveConnectionToken({
     ...existing,
@@ -854,19 +854,8 @@ async function jiraScopeEdit(existing: IntegrationRow, next: IntegrationConfig, 
 
   try {
     const target = await resolveJiraSource({ token }, next)
-    if (before.jiraSource) return { target, changed: !sameJiraSource(before.jiraSource, target) }
-
-    // Older connections recorded only the URL and project key. The old credential
-    // may have stopped working, especially when switching to the scoped-token API.
-    const oldToken = resolveConnectionToken(existing)
-    const previous = oldToken
-      ? await resolveJiraSource({ token: oldToken }, before).catch(() => undefined)
-      : undefined
-    if (previous) return { target, changed: !sameJiraSource(previous, target) }
-
-    const sameProject = before.repo?.trim().toUpperCase() === next.repo?.trim().toUpperCase()
-    const oldCloudId = sameProject ? await resolveJiraCloudId(before).catch(() => undefined) : undefined
-    return { target, changed: oldCloudId !== target.cloudId }
+    // A fresh lookup tells us which project owns a reusable key today.
+    return { target, changed: !before.jiraSource || !sameJiraSource(before.jiraSource, target) }
   } catch (error) {
     throw new IntegrationScopeChangeError(error instanceof Error ? error.message : String(error))
   }

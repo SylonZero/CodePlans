@@ -12,14 +12,18 @@ export function integrationScopeChanged(before: Record<string, unknown>, after: 
   return normalize(before.repo) !== normalize(after.repo) || normalize(before.baseUrl) !== normalize(after.baseUrl)
 }
 
+export async function hasIntegrationScopeDependents(id: string, database: Pick<typeof db, 'select'> = db): Promise<boolean> {
+  const [items, linkedTasks, plans] = await Promise.all([
+    database.select({ id: workItems.id }).from(workItems).where(eq(workItems.connectionId, id)).limit(1),
+    database.select({ id: tasks.id }).from(tasks).where(eq(tasks.connectionId, id)).limit(1),
+    database.select({ id: codePlans.id }).from(codePlans).where(eq(codePlans.connectionId, id)).limit(1),
+  ])
+  return items.length > 0 || linkedTasks.length > 0 || plans.length > 0
+}
+
 /** Changing the source could mix existing mirrors with issues from another source. */
 export async function assertIntegrationScopeCanChange(existing: IntegrationRow, database: Pick<typeof db, 'select'> = db) {
-  const [items, linkedTasks, plans] = await Promise.all([
-    database.select({ id: workItems.id }).from(workItems).where(eq(workItems.connectionId, existing.id)).limit(1),
-    database.select({ id: tasks.id }).from(tasks).where(eq(tasks.connectionId, existing.id)).limit(1),
-    database.select({ id: codePlans.id }).from(codePlans).where(eq(codePlans.connectionId, existing.id)).limit(1),
-  ])
-  if (items.length || linkedTasks.length || plans.length) {
+  if (await hasIntegrationScopeDependents(existing.id, database)) {
     const scope = (existing.config as Record<string, unknown>).repo
     throw new IntegrationScopeChangeError(
       `This connection already mirrors items from ${String(scope ?? 'its current scope')}. Changing it to another scope `

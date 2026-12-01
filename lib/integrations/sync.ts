@@ -1,7 +1,7 @@
 import { db } from '@/lib/db'
 import { productIdFor } from '@/lib/db/authz'
 import { editedBy } from '@/lib/db/attribution'
-import { assertIntegrationScopeCanChange, jiraSyncSnapshot, type IntegrationRow } from '@/lib/db/integration-scope'
+import { assertIntegrationScopeCanChange, hasIntegrationScopeDependents, jiraSyncSnapshot, type IntegrationRow } from '@/lib/db/integration-scope'
 import { integrations, workItems, codePlans, codePlanAssets, tasks, syncLog } from '@/lib/db/schema'
 import { eq, and, exists, isNotNull, isNull, inArray, sql, type SQL } from 'drizzle-orm'
 import type { WorkItemStatus, TaskStatus } from '@/lib/types'
@@ -43,6 +43,12 @@ const TASK_STATUS_MAP: Record<string, TaskStatus> = {
   closed: 'done',
 }
 
+type JiraSyncRun = {
+  snapshot: IntegrationRow
+  sourceChanged: boolean
+  token: string | undefined
+}
+
 /**
  * Core sync pass: pull items from the connector and upsert mirrored work
  * items. Mirrored fields (title, description, status, tags, external*) are
@@ -53,7 +59,7 @@ const TASK_STATUS_MAP: Record<string, TaskStatus> = {
 export async function runSync(
   integration: IntegrationRow,
   connector: Connector,
-  jira?: { snapshot: IntegrationRow; sourceChanged: boolean; token: string | undefined },
+  jira?: JiraSyncRun,
 ): Promise<SyncResult> {
   const config = (integration.config ?? {}) as IntegrationConfig
   if (!config.productId) {
@@ -70,25 +76,42 @@ export async function runSync(
   const since = integration.lastSyncAt ?? undefined
   const externalItems = await connector.listItems({ token }, config, since)
   const syncConfig = { ...config, productId: config.productId }
-  const snapshot = jira ? jiraSyncSnapshot(jira.snapshot) : undefined
   const logItem = (id: string, event: string, item: ExternalItem) => logSyncEvent(integration, id, event, item)
   const pendingEvents: Array<{ id: string; event: string; item: ExternalItem }> = []
-  const { created, imported, updated, unchanged } = jira
+  const workItemSync: Awaited<ReturnType<typeof syncWorkItems>> & { connection?: IntegrationRow } = jira
     ? await db.transaction(async (tx) => {
       // Serialize source edits with the upserts. An edit that happened while
       // reading Jira invalidates this run before it can attach any items.
       const [locked] = await tx.update(integrations)
         .set({ status: sql`${integrations.status}` })
-        .where(snapshot).returning({ id: integrations.id })
+        .where(jiraSyncSnapshot(jira.snapshot)).returning()
       if (!locked) throw new Error('The Jira connection changed during sync. Try again.')
-      if (jira.sourceChanged) await assertIntegrationScopeCanChange(jira.snapshot, tx)
-      return syncWorkItems(tx, integration, connector, syncConfig, externalItems, (id, event, item) => {
+      if (jira.sourceChanged) await assertIntegrationScopeCanChange(locked, tx)
+
+      // Bind the source and its first mirrors atomically. Existing legacy
+      // mirrors need historical IDs before a future edit can bypass the guard.
+      const savedSource = (locked.config as IntegrationConfig).jiraSource
+      const unboundAndEmpty = !savedSource && !(await hasIntegrationScopeDependents(locked.id, tx))
+      let connection = locked
+      if (config.jiraSource && (jira.sourceChanged || unboundAndEmpty)) {
+        const [bound] = await tx.update(integrations).set({
+          config,
+          ...(jira.sourceChanged ? { lastSyncAt: null, lastReconciledAt: null } : {}),
+        }).where(eq(integrations.id, locked.id)).returning()
+        if (!bound) throw new Error('The Jira connection changed during sync. Try again.')
+        connection = bound
+      }
+      const items = await syncWorkItems(tx, integration, connector, syncConfig, externalItems, (id, event, item) => {
         pendingEvents.push({ id, event, item })
       })
+      return { ...items, connection }
     })
     : await syncWorkItems(db, integration, connector, syncConfig, externalItems, logItem)
+  if (jira && workItemSync.connection) jira.snapshot = workItemSync.connection
+  const { created, imported, updated, unchanged } = workItemSync
   for (const { id, event, item } of pendingEvents) await logItem(id, event, item)
 
+  const snapshot = jira ? jiraSyncSnapshot(jira.snapshot) : undefined
   const reconciled = await reconcileDeleted(integration, connector, { token }, config, new Date(), snapshot)
   const taskStats = await syncPlanTasks(integration, connector, { token }, config, snapshot)
   const prsUpdated = await syncPrStatuses(integration, connector, { token }, config)
@@ -437,33 +460,32 @@ export async function syncConnection(connectionId: string): Promise<SyncResult> 
     return emptyResult(`No connector for provider "${integration.provider}"`)
   }
 
-  const jira = integration.provider === 'jira'
-  const snapshot = jira ? jiraSyncSnapshot(integration) : eq(integrations.id, connectionId)
+  const config = integration.config as IntegrationConfig
+  const jira: JiraSyncRun | undefined = integration.provider === 'jira'
+    ? { snapshot: integration, sourceChanged: false, token: config.productId ? resolveConnectionToken(integration) : undefined }
+    : undefined
+  const checkpointWhere = () => jira ? jiraSyncSnapshot(jira.snapshot) : eq(integrations.id, connectionId)
   try {
-    const config = integration.config as IntegrationConfig
-    const token = jira && config.productId ? resolveConnectionToken(integration) : undefined
-    const jiraSource = token ? await resolveJiraSource({ token }, config) : undefined
-    const sourceChanged = !!(jiraSource && config.jiraSource && !sameJiraSource(config.jiraSource, jiraSource))
-    if (sourceChanged) await assertIntegrationScopeCanChange(integration)
+    const jiraSource = jira?.token ? await resolveJiraSource({ token: jira.token }, config) : undefined
+    if (jira && jiraSource && config.jiraSource && !sameJiraSource(config.jiraSource, jiraSource)) {
+      await assertIntegrationScopeCanChange(integration)
+      jira.sourceChanged = true
+    }
 
-    const syncConfig = jiraSource ? { ...config, jiraSource } : config
     const result = await runSync({
       ...integration,
-      config: syncConfig,
-      ...(sourceChanged ? { lastSyncAt: null, lastReconciledAt: null } : {}),
-    }, connector, jira ? { snapshot: integration, sourceChanged, token } : undefined)
+      config: jiraSource ? { ...config, jiraSource } : config,
+      ...(jira?.sourceChanged ? { lastSyncAt: null, lastReconciledAt: null } : {}),
+    }, connector, jira)
     const [saved] = await db
       .update(integrations)
       .set({
-        ...(!result.error ? {
-          lastSyncAt: new Date(),
-          ...(jiraSource ? { config: syncConfig } : {}),
-        } : {}),
+        ...(!result.error ? { lastSyncAt: new Date() } : {}),
         lastError: result.error ?? null,
         status: result.error ? 'error' : 'active',
         updatedAt: new Date(),
       })
-      .where(snapshot)
+      .where(checkpointWhere())
       .returning({ id: integrations.id })
     if (jira && !saved) return emptyResult('The Jira connection changed during sync. Try again.')
     if (result.error) await noticeFailure(integration, result.error)
@@ -473,7 +495,7 @@ export async function syncConnection(connectionId: string): Promise<SyncResult> 
     const [saved] = await db
       .update(integrations)
       .set({ lastError: message, status: 'error', updatedAt: new Date() })
-      .where(snapshot)
+      .where(checkpointWhere())
       .returning({ id: integrations.id })
     if (saved) await noticeFailure(integration, message)
     return emptyResult(message)
