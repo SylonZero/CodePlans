@@ -1,4 +1,4 @@
-import type { Connector, ConnectorAuth, ExternalItem, ExternalScope, IntegrationConfig } from './types'
+import type { Connector, ConnectorAuth, ExternalItem, ExternalScope, IntegrationConfig, JiraSource } from './types'
 
 /**
  * Jira Cloud connector (REST v3). config.baseUrl = https://your-site.atlassian.net,
@@ -16,6 +16,51 @@ function headers(auth: ConnectorAuth) {
 
 function site(config: IntegrationConfig): string {
   return (config.baseUrl ?? '').replace(/\/$/, '')
+}
+
+const CLOUD_ID = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+const cloudIdPattern = new RegExp(`^${CLOUD_ID}$`, 'i')
+const gatewayPath = new RegExp(`^/ex/jira/(${CLOUD_ID})/?$`, 'i')
+
+export function sameJiraSource(a: JiraSource, b: JiraSource): boolean {
+  return a.cloudId === b.cloudId && a.projectId === b.projectId
+}
+
+export async function resolveJiraCloudId(config: IntegrationConfig): Promise<string> {
+  const url = new URL(site(config))
+  if (url.origin === 'https://api.atlassian.com') {
+    const cloudId = gatewayPath.exec(url.pathname)?.[1]
+    if (cloudId) return cloudId.toLowerCase()
+    throw new Error('Enter the Jira API URL in the form https://api.atlassian.com/ex/jira/<cloudId>.')
+  }
+  const response = await fetch(new URL('/_edge/tenant_info', url), { cache: 'no-store' })
+  if (!response.ok) throw new Error(`Could not verify Jira site (HTTP ${response.status}). Check the Jira site URL.`)
+  const { cloudId } = await response.json() as { cloudId?: unknown }
+  if (typeof cloudId !== 'string' || !cloudIdPattern.test(cloudId)) {
+    throw new Error('Could not verify the Jira Cloud ID. Check the Jira site URL.')
+  }
+  return cloudId.toLowerCase()
+}
+
+function requireJiraAuthentication(response: Response) {
+  if (!response.headers.get('X-AAccountId')?.trim()) {
+    throw new Error('Jira did not authenticate the request. Check the email and API token, and use the Atlassian API URL for scoped tokens.')
+  }
+}
+
+export async function resolveJiraSource(auth: ConnectorAuth, config: IntegrationConfig): Promise<JiraSource> {
+  const project = config.repo?.trim()
+  if (!project) throw new Error('Enter a Jira project key or ID.')
+  const base = site(config)
+  const url = new URL(`${base}/rest/api/3/project/${encodeURIComponent(project)}`)
+  const response = await fetch(url, { headers: headers(auth), cache: 'no-store' })
+  if (!response.ok) {
+    throw new Error(`Could not verify access to the Jira project (HTTP ${response.status}). Check the project, credential, and Jira API URL.`)
+  }
+  requireJiraAuthentication(response)
+  const { id } = await response.json() as { id?: unknown }
+  if (typeof id !== 'string' || !/^\d+$/.test(id)) throw new Error('Jira did not return a valid project ID.')
+  return { cloudId: await resolveJiraCloudId(config), projectId: id }
 }
 
 type JiraIssue = {
@@ -66,6 +111,7 @@ export function mapJiraIssue(issue: JiraIssue, siteUrl: string): ExternalItem {
 async function searchIssues(auth: ConnectorAuth, config: IntegrationConfig, jql: string): Promise<ExternalItem[]> {
   const base = site(config)
   const items: ExternalItem[] = []
+  const seenTokens = new Set<string>()
   let nextPageToken: string | undefined
   do {
     const url = new URL(`${base}/rest/api/3/search/jql`)
@@ -73,13 +119,25 @@ async function searchIssues(auth: ConnectorAuth, config: IntegrationConfig, jql:
     url.searchParams.set('maxResults', '100')
     url.searchParams.set('fields', 'summary,description,updated,labels,status,issuetype,assignee')
     if (nextPageToken) url.searchParams.set('nextPageToken', nextPageToken)
-    const res = await fetch(url, { headers: headers(auth) })
+    const res = await fetch(url, { headers: headers(auth), cache: 'no-store' })
     if (!res.ok) throw new Error(`Jira API ${res.status}: ${(await res.text()).slice(0, 200)}`)
+    requireJiraAuthentication(res)
     const data = (await res.json()) as { issues?: JiraIssue[]; nextPageToken?: string; isLast?: boolean }
-    for (const issue of data.issues ?? []) items.push(mapJiraIssue(issue, base))
+    if (!Array.isArray(data.issues) || (data.isLast === false && !data.nextPageToken)) {
+      throw new Error('Jira returned an incomplete issue search response.')
+    }
+    for (const issue of data.issues) items.push(mapJiraIssue(issue, base))
     nextPageToken = data.isLast ? undefined : data.nextPageToken
+    if (nextPageToken) {
+      if (seenTokens.has(nextPageToken)) throw new Error('Jira returned a repeated issue search page.')
+      seenTokens.add(nextPageToken)
+    }
   } while (nextPageToken)
   return items
+}
+
+function projectClause(config: IntegrationConfig): string {
+  return config.jiraSource ? `project = ${config.jiraSource.projectId}` : `project = "${config.repo}"`
 }
 
 export const jiraConnector: Connector = {
@@ -91,14 +149,13 @@ export const jiraConnector: Connector = {
   },
 
   async listItems(auth, config, since) {
-    let jql = `project = "${config.repo}" ORDER BY updated DESC`
-    if (since) jql = `project = "${config.repo}" AND updated >= "${since.toISOString().slice(0, 16).replace('T', ' ')}" ORDER BY updated DESC`
-    return searchIssues(auth, config, jql)
+    const updated = since ? ` AND updated >= "${since.toISOString().slice(0, 16).replace('T', ' ')}"` : ''
+    return searchIssues(auth, config, `${projectClause(config)}${updated} ORDER BY updated DESC`)
   },
 
   // Full id listing for the daily deleted-upstream check; moved issues leave the project.
   async listAllIds(auth, config) {
-    const items = await searchIssues(auth, config, `project = "${config.repo}"`)
+    const items = await searchIssues(auth, config, projectClause(config))
     return new Set(items.map((i) => i.externalId))
   },
 

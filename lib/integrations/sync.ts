@@ -1,11 +1,14 @@
 import { db } from '@/lib/db'
 import { productIdFor } from '@/lib/db/authz'
 import { editedBy } from '@/lib/db/attribution'
+import { assertIntegrationScopeCanChange, jiraSyncSnapshot, type IntegrationRow } from '@/lib/db/integration-scope'
 import { integrations, workItems, codePlans, codePlanAssets, tasks, syncLog } from '@/lib/db/schema'
-import { eq, and, isNotNull, isNull, inArray } from 'drizzle-orm'
-import type { WorkItemStatus, WorkItemType, TaskStatus } from '@/lib/types'
+import { eq, and, exists, isNotNull, isNull, inArray, sql, type SQL } from 'drizzle-orm'
+import type { WorkItemStatus, TaskStatus } from '@/lib/types'
 import type { Connector, ExternalItem, IntegrationConfig, SyncResult } from './types'
 import { getConnector } from './registry'
+import { resolveJiraSource, sameJiraSource } from './jira'
+import { resolveConnectionToken } from './secrets'
 import { DEFAULT_TYPE_LABEL_MAP, inferType } from './type-labels'
 
 function mapStatus(
@@ -14,8 +17,6 @@ function mapStatus(
 ): WorkItemStatus {
   return statusMap[state] ?? 'open'
 }
-
-type IntegrationRow = typeof integrations.$inferSelect
 
 /**
  * The provider-side scope an item came from ("owner/repo", a Jira project
@@ -49,25 +50,68 @@ const TASK_STATUS_MAP: Record<string, TaskStatus> = {
  * record for them. Native annotation fields (assetId, area, severity,
  * plan links) are never touched. Idempotent via (connectionId, externalId).
  */
-export async function runSync(integration: IntegrationRow, connector: Connector): Promise<SyncResult> {
+export async function runSync(
+  integration: IntegrationRow,
+  connector: Connector,
+  jira?: { snapshot: IntegrationRow; sourceChanged: boolean; token: string | undefined },
+): Promise<SyncResult> {
   const config = (integration.config ?? {}) as IntegrationConfig
   if (!config.productId) {
     return emptyResult('Connection has no target product configured')
   }
 
-  const { resolveConnectionToken } = await import('./secrets')
-  const token = resolveConnectionToken(integration)
+  const token = jira ? jira.token : resolveConnectionToken(integration)
   if (!token) {
     return emptyResult(
       'Auth token not found — paste a token on the connection or set its env var',
     )
   }
 
-  const statusMap = { ...connector.defaultStatusMap, ...(config.statusMap ?? {}) }
-  const typeLabelMap = { ...DEFAULT_TYPE_LABEL_MAP, ...(config.typeLabelMap ?? {}) }
-
   const since = integration.lastSyncAt ?? undefined
   const externalItems = await connector.listItems({ token }, config, since)
+  const syncConfig = { ...config, productId: config.productId }
+  const snapshot = jira ? jiraSyncSnapshot(jira.snapshot) : undefined
+  const logItem = (id: string, event: string, item: ExternalItem) => logSyncEvent(integration, id, event, item)
+  const pendingEvents: Array<{ id: string; event: string; item: ExternalItem }> = []
+  const { created, imported, updated, unchanged } = jira
+    ? await db.transaction(async (tx) => {
+      // Serialize source edits with the upserts. An edit that happened while
+      // reading Jira invalidates this run before it can attach any items.
+      const [locked] = await tx.update(integrations)
+        .set({ status: sql`${integrations.status}` })
+        .where(snapshot).returning({ id: integrations.id })
+      if (!locked) throw new Error('The Jira connection changed during sync. Try again.')
+      if (jira.sourceChanged) await assertIntegrationScopeCanChange(jira.snapshot, tx)
+      return syncWorkItems(tx, integration, connector, syncConfig, externalItems, (id, event, item) => {
+        pendingEvents.push({ id, event, item })
+      })
+    })
+    : await syncWorkItems(db, integration, connector, syncConfig, externalItems, logItem)
+  for (const { id, event, item } of pendingEvents) await logItem(id, event, item)
+
+  const reconciled = await reconcileDeleted(integration, connector, { token }, config, new Date(), snapshot)
+  const taskStats = await syncPlanTasks(integration, connector, { token }, config, snapshot)
+  const prsUpdated = await syncPrStatuses(integration, connector, { token }, config)
+
+  if (imported.length) {
+    const { notifySyncImports } = await import('@/lib/db/notification-rules')
+    await notifySyncImports(integration, config.productId, imported)
+  }
+
+  return { created, updated, unchanged, ...taskStats, prsUpdated, ...reconciled }
+}
+
+async function syncWorkItems(
+  database: Pick<typeof db, 'query' | 'update' | 'insert'>,
+  integration: IntegrationRow,
+  connector: Connector,
+  config: IntegrationConfig & { productId: string },
+  externalItems: ExternalItem[],
+  logItem: (id: string, event: string, item: ExternalItem) => void | Promise<void>,
+) {
+  const { productId } = config
+  const statusMap = { ...connector.defaultStatusMap, ...(config.statusMap ?? {}) }
+  const typeLabelMap = { ...DEFAULT_TYPE_LABEL_MAP, ...(config.typeLabelMap ?? {}) }
   const scope = scopeLabel(config)
 
   let created = 0
@@ -76,7 +120,7 @@ export async function runSync(integration: IntegrationRow, connector: Connector)
   let unchanged = 0
 
   for (const item of externalItems) {
-    let existing = await db.query.workItems.findFirst({
+    let existing = await database.query.workItems.findFirst({
       where: and(
         eq(workItems.connectionId, integration.id),
         eq(workItems.externalId, item.externalId),
@@ -87,12 +131,12 @@ export async function runSync(integration: IntegrationRow, connector: Connector)
     // creating duplicates.
     let adopted = false
     if (!existing) {
-      existing = await db.query.workItems.findFirst({
+      existing = await database.query.workItems.findFirst({
         where: and(
           isNull(workItems.connectionId),
           eq(workItems.source, integration.provider),
           eq(workItems.externalUrl, item.externalUrl),
-          eq(workItems.productId, config.productId),
+          eq(workItems.productId, productId),
         ),
       })
       adopted = !!existing
@@ -122,17 +166,17 @@ export async function runSync(integration: IntegrationRow, connector: Connector)
         continue
       }
       // Only mirrored fields — never assetId/area/severity/parent (native annotations).
-      await db
+      await database
         .update(workItems)
         .set({ ...mirrored, ...(adopted ? { connectionId: integration.id, externalId: item.externalId } : {}), ...editedBy(), updatedAt: new Date() })
         .where(eq(workItems.id, existing.id))
       updated += 1
-      await logSyncEvent(integration, existing.id, adopted ? 'relinked' : 'updated', item)
+      await logItem(existing.id, adopted ? 'relinked' : 'updated', item)
     } else {
-      const [row] = await db
+      const [row] = await database
         .insert(workItems)
         .values({
-          productId: config.productId,
+          productId,
           type: inferType(item.labels, typeLabelMap),
           source: integration.provider,
           connectionId: integration.id,
@@ -145,20 +189,11 @@ export async function runSync(integration: IntegrationRow, connector: Connector)
         .returning()
       created += 1
       imported.push({ id: row.id, title: row.title })
-      await logSyncEvent(integration, row.id, 'created', item)
+      await logItem(row.id, 'created', item)
     }
   }
 
-  const reconciled = await reconcileDeleted(integration, connector, { token }, config)
-  const taskStats = await syncPlanTasks(integration, connector, { token }, config)
-  const prsUpdated = await syncPrStatuses(integration, connector, { token }, config)
-
-  if (imported.length) {
-    const { notifySyncImports } = await import('@/lib/db/notification-rules')
-    await notifySyncImports(integration, config.productId, imported)
-  }
-
-  return { created, updated, unchanged, ...taskStats, prsUpdated, ...reconciled }
+  return { created, imported, updated, unchanged }
 }
 
 /**
@@ -175,10 +210,22 @@ export async function reconcileDeleted(
   auth: { token: string },
   config: IntegrationConfig,
   now = new Date(),
+  snapshot?: SQL,
 ): Promise<{ markedDeleted?: number; restored?: number }> {
   if (!connector.listAllIds) return {}
   const last = integration.lastReconciledAt
   if (last && now.getTime() - new Date(last).getTime() < RECONCILE_EVERY_MS) return {}
+
+  // Keep the rows from this scope before fetching the upstream snapshot.
+  // A scope edit during that request must not expose its new mirrors to this run.
+  const rows = await db
+    .select({ id: workItems.id, externalId: workItems.externalId, externalDeleted: workItems.externalDeleted, title: workItems.title, externalKey: workItems.externalKey })
+    .from(workItems)
+    .where(and(
+      eq(workItems.connectionId, integration.id),
+      isNotNull(workItems.externalId),
+      snapshot ? exists(db.select({ id: integrations.id }).from(integrations).where(snapshot)) : undefined,
+    ))
 
   let ids: Set<string> | null
   try {
@@ -192,10 +239,6 @@ export async function reconcileDeleted(
     return {}
   }
 
-  const rows = await db
-    .select({ id: workItems.id, externalId: workItems.externalId, externalDeleted: workItems.externalDeleted, title: workItems.title, externalKey: workItems.externalKey })
-    .from(workItems)
-    .where(and(eq(workItems.connectionId, integration.id), isNotNull(workItems.externalId)))
   if (ids.size === 0 && rows.length > 0) {
     console.warn(`[sync] ${integration.name}: provider listed no items but ${rows.length} are mirrored; not marking them deleted`)
     return {}
@@ -211,7 +254,7 @@ export async function reconcileDeleted(
   }
   for (const r of gone) await logSyncEvent(integration, r.id, 'external_deleted', { title: r.title, externalKey: r.externalKey ?? undefined })
   for (const r of back) await logSyncEvent(integration, r.id, 'external_restored', { title: r.title, externalKey: r.externalKey ?? undefined })
-  await db.update(integrations).set({ lastReconciledAt: now }).where(eq(integrations.id, integration.id))
+  await db.update(integrations).set({ lastReconciledAt: now }).where(snapshot ?? eq(integrations.id, integration.id))
   return { markedDeleted: gone.length, restored: back.length }
 }
 
@@ -225,6 +268,7 @@ async function syncPlanTasks(
   connector: Connector,
   auth: { token: string },
   config: IntegrationConfig,
+  snapshot?: SQL,
 ): Promise<{ tasksCreated: number; tasksUpdated: number }> {
   let tasksCreated = 0
   let tasksUpdated = 0
@@ -233,7 +277,11 @@ async function syncPlanTasks(
   const linkedPlans = await db
     .select({ id: codePlans.id, externalId: codePlans.externalId })
     .from(codePlans)
-    .where(and(eq(codePlans.connectionId, integration.id), isNotNull(codePlans.externalId)))
+    .where(and(
+      eq(codePlans.connectionId, integration.id),
+      isNotNull(codePlans.externalId),
+      snapshot ? exists(db.select({ id: integrations.id }).from(integrations).where(snapshot)) : undefined,
+    ))
 
   for (const plan of linkedPlans) {
     const items = await connector.listScopeItems(auth, config, plan.externalId!)
@@ -389,26 +437,45 @@ export async function syncConnection(connectionId: string): Promise<SyncResult> 
     return emptyResult(`No connector for provider "${integration.provider}"`)
   }
 
+  const jira = integration.provider === 'jira'
+  const snapshot = jira ? jiraSyncSnapshot(integration) : eq(integrations.id, connectionId)
   try {
-    const result = await runSync(integration, connector)
-    await db
+    const config = integration.config as IntegrationConfig
+    const token = jira && config.productId ? resolveConnectionToken(integration) : undefined
+    const jiraSource = token ? await resolveJiraSource({ token }, config) : undefined
+    const sourceChanged = !!(jiraSource && config.jiraSource && !sameJiraSource(config.jiraSource, jiraSource))
+    if (sourceChanged) await assertIntegrationScopeCanChange(integration)
+
+    const syncConfig = jiraSource ? { ...config, jiraSource } : config
+    const result = await runSync({
+      ...integration,
+      config: syncConfig,
+      ...(sourceChanged ? { lastSyncAt: null, lastReconciledAt: null } : {}),
+    }, connector, jira ? { snapshot: integration, sourceChanged, token } : undefined)
+    const [saved] = await db
       .update(integrations)
       .set({
-        lastSyncAt: result.error ? integration.lastSyncAt : new Date(),
+        ...(!result.error ? {
+          lastSyncAt: new Date(),
+          ...(jiraSource ? { config: syncConfig } : {}),
+        } : {}),
         lastError: result.error ?? null,
         status: result.error ? 'error' : 'active',
         updatedAt: new Date(),
       })
-      .where(eq(integrations.id, connectionId))
+      .where(snapshot)
+      .returning({ id: integrations.id })
+    if (jira && !saved) return emptyResult('The Jira connection changed during sync. Try again.')
     if (result.error) await noticeFailure(integration, result.error)
     return result
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    await db
+    const [saved] = await db
       .update(integrations)
       .set({ lastError: message, status: 'error', updatedAt: new Date() })
-      .where(eq(integrations.id, connectionId))
-    await noticeFailure(integration, message)
+      .where(snapshot)
+      .returning({ id: integrations.id })
+    if (saved) await noticeFailure(integration, message)
     return emptyResult(message)
   }
 }
