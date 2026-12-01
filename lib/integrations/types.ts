@@ -23,6 +23,8 @@ export type ConnectorAuth = {
   token: string
 }
 
+export type JiraSource = { cloudId: string; projectId: string }
+
 /**
  * Per-connection configuration, stored in integrations.config (jsonb).
  * Each connection binds one bounded external scope to one CodePlans product.
@@ -32,6 +34,8 @@ export type IntegrationConfig = {
   repo?: string
   /** Provider host override for self-hosted instances (e.g. GitLab). */
   baseUrl?: string
+  /** Verified Jira Cloud and project IDs that identify the scope of lastSyncAt. */
+  jiraSource?: JiraSource
   /** Target product mirrored items are created under. */
   productId?: string
   /** Raw provider state → canonical status. Merged over the connector default. */

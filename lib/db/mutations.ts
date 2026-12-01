@@ -6,6 +6,8 @@ import { bumpPlanRevision, decisionIsCurrent, lastApprovedVersion, onSubjectRevi
 import { assertActivationAllowed } from './workflow'
 import { ForbiddenError, productIdFor } from './authz'
 import { externalRefColumns, IntakeError, type ExternalRef } from './intake'
+import { assertIntegrationScopeCanChange, integrationScopeChanged, IntegrationScopeChangeError, jiraSyncSnapshot, type IntegrationRow } from './integration-scope'
+import type { IntegrationConfig } from '@/lib/integrations/types'
 import {
   products,
   assets,
@@ -838,47 +840,68 @@ type UpdateIntegrationData = {
   config?: Record<string, unknown>
 }
 
-/** Thrown when an edit would point a connection that already mirrors items at a different repo/project. */
-export class IntegrationScopeChangeError extends Error {}
+export { IntegrationScopeChangeError } from './integration-scope'
 
-/**
- * Mirrored items are matched by (connection, external id), and GitHub/GitLab
- * ids are issue numbers — unique only within one repo. Re-pointing a
- * connection that already has items would let the new repo's #142 overwrite
- * the old repo's #142, so the scope is fixed once anything is mirrored.
- */
-async function assertScopeUnchanged(existing: typeof integrations.$inferSelect, next: Record<string, unknown>) {
-  const before = (existing.config ?? {}) as Record<string, unknown>
-  const norm = (v: unknown) => (typeof v === 'string' ? v.trim().replace(/\/$/, '').toLowerCase() : '')
-  if (norm(before.repo) === norm(next.repo) && norm(before.baseUrl) === norm(next.baseUrl)) return
-  const [wi, tk, pl] = await Promise.all([
-    db.select({ id: workItems.id }).from(workItems).where(eq(workItems.connectionId, existing.id)).limit(1),
-    db.select({ id: tasks.id }).from(tasks).where(eq(tasks.connectionId, existing.id)).limit(1),
-    db.select({ id: codePlans.id }).from(codePlans).where(eq(codePlans.connectionId, existing.id)).limit(1),
-  ])
-  if (!wi.length && !tk.length && !pl.length) return
-  throw new IntegrationScopeChangeError(
-    `This connection already mirrors items from ${String(before.repo ?? 'its current scope')}. Changing it to ${String(next.repo ?? 'another scope')} `
-    + 'would mix items from two sources. Add a new connection for it instead, and delete this one if you no longer need it.',
-  )
+async function jiraScopeEdit(existing: IntegrationRow, next: IntegrationConfig, data: UpdateIntegrationData) {
+  const { resolveConnectionToken } = await import('@/lib/integrations/secrets')
+  const { resolveJiraSource, sameJiraSource } = await import('@/lib/integrations/jira')
+  const before = existing.config as IntegrationConfig
+  const token = data.token || resolveConnectionToken({
+    ...existing,
+    authRef: data.authRef === undefined ? existing.authRef : data.authRef,
+  })
+  if (!token) throw new IntegrationScopeChangeError('Provide a Jira credential to verify the new site or project.')
+
+  try {
+    const target = await resolveJiraSource({ token }, next)
+    // A fresh lookup tells us which project owns a reusable key today.
+    return { target, changed: !before.jiraSource || !sameJiraSource(before.jiraSource, target) }
+  } catch (error) {
+    throw new IntegrationScopeChangeError(error instanceof Error ? error.message : String(error))
+  }
 }
 
 export async function updateIntegration(id: string, data: UpdateIntegrationData, actor?: ArtifactActor) {
   const { token, ...columns } = data
   const patch: Record<string, unknown> = { ...columns }
+  let jiraEdit: { existing: IntegrationRow; changed: boolean } | undefined
   if (data.config) {
     const existing = await db.query.integrations.findFirst({ where: eq(integrations.id, id) })
     if (existing) {
-      await assertScopeUnchanged(existing, data.config)
       // Merge, so settings the edit form doesn't show (statusMap, typeLabelMap) survive.
-      patch.config = { ...((existing.config ?? {}) as Record<string, unknown>), ...data.config }
+      const before = (existing.config ?? {}) as Record<string, unknown>
+      const next = { ...before, ...data.config }
+      patch.config = next
+      if (existing.provider === 'jira') {
+        // Only source verification writes these IDs.
+        next.jiraSource = before.jiraSource
+        jiraEdit = { existing, changed: false }
+        if (integrationScopeChanged(before, next)) {
+          const { target, changed } = await jiraScopeEdit(existing, next, data)
+          next.jiraSource = target
+          jiraEdit.changed = changed
+          if (changed) {
+            patch.lastSyncAt = null
+            patch.lastReconciledAt = null
+          }
+        }
+      } else if (integrationScopeChanged(before, next)) {
+        await assertIntegrationScopeCanChange(existing)
+      }
     }
   }
   if (token) {
     const { encryptToken } = await import('@/lib/integrations/secrets')
     patch.tokenEncrypted = encryptToken(token)
   }
-  const [row] = await db.update(integrations).set(patch).where(eq(integrations.id, id)).returning()
+  const [row] = jiraEdit
+    ? await db.transaction(async (tx) => {
+      const rows = await tx.update(integrations).set(patch).where(jiraSyncSnapshot(jiraEdit.existing)).returning()
+      if (!rows.length) throw new IntegrationScopeChangeError('The Jira connection changed while you were editing it. Reload and try again.')
+      if (jiraEdit.changed) await assertIntegrationScopeCanChange(jiraEdit.existing, tx)
+      return rows
+    })
+    : await db.update(integrations).set(patch).where(eq(integrations.id, id)).returning()
   if (row) await logAudit({ entityType: 'integration', entityId: row.id, event: 'updated', actor, payload: { name: row.name } })
   return row ?? null
 }
