@@ -135,7 +135,11 @@ check; only a title or body edit creates a new version.
 work lands, `update_plan_asset` to record branch/PR status, `create_work_item`
 (type `tech_debt`) for debt discovered along the way.
 
-**After completing a plan** — close the loop: `complete_plan`, then
+**After completing a plan** — close the loop: `complete_plan` with
+`resolveLinkedWorkItems` (the ids of the work items the plan delivered, or
+`true` for every linked open item that is safe to resolve). Completing a plan
+never resolves work items on its own; the result lists the ones still open in
+`openLinkedWorkItems`. Then
 `record_design_note` on each significantly changed asset — one paragraph on
 what changed structurally and why, anchored to the plan so the note carries
 lineage. To revise a linked spec at the same time, provide `revisesSpecId`,
@@ -157,7 +161,9 @@ become capabilities merely because they were linked. See the
 
 **At release time** — `create_release`, `attach_plan_to_release`,
 `set_release_asset` to stamp versions, `ship_release` (it warns if assets
-lack version stamps). The release notes derive themselves from the work items
+lack version stamps). `ship_release` takes the same `resolveLinkedWorkItems`
+argument and reports `openLinkedWorkItems` and any attached plans that are
+still draft or active. The release notes derive themselves from the work items
 the plans delivered.
 
 Each of these workflows is also published as an agent skill

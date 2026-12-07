@@ -22,6 +22,16 @@ under **Settings → API Keys** and run
    the package manifest, tag or changelog), plus optional `notes`.
 4. **Review**: `get_release` shows the attached plans and the work items they
    deliver; the release notes derive from those. Show the user and point out
-   assets without a version stamp or plans that aren't completed.
+   assets without a version stamp, plans that aren't completed, and work
+   items that are still `open`, `planned` or `in_progress`.
 5. **Ship**: ASK before calling `ship_release`. It records the release in
-   each stamped asset's history, and a shipped release is read-only.
+   each stamped asset's history, and a shipped release is read-only. Shipping
+   does not resolve work items on its own. Pass `resolveLinkedWorkItems`: the
+   ids of the items this release delivered, or `true` to resolve every linked
+   open item that is not mirrored from a tracker and not on a plan outside
+   the release. Leave real follow-ups open.
+6. **Close out**: read the result. `openLinkedWorkItems` is what is still
+   open and `skippedWorkItems` says why; `unfinishedPlans` lists attached
+   plans that are still draft or active. Run `complete_plan` on each plan the
+   release delivered (or `/codeplans-close-plan` for design notes and
+   graduation), so no plan stays active behind a shipped release.

@@ -3,6 +3,7 @@ import { NativeSpecsPanel } from '@/components/native-specs'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { authAdapter } from '@/lib/auth'
+import { countWorkItemBuckets } from '@/lib/work-item-buckets'
 import { getAssetDetail, getAssetHistory, getAssetRecord, getReleases, getWorkItems } from '@/lib/db/queries'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -102,6 +103,7 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
   const currentVersion = (history ?? []).find((e) => e.kind === 'release_stamp' && e.version)?.version
   const openStatuses: WorkItemStatus[] = ['open', 'planned', 'in_progress']
   const openItems = items.filter((i) => openStatuses.includes(i.status))
+  const openBuckets = countWorkItemBuckets(items)
   const severityRank: Record<WorkItemSeverity, number> = { critical: 0, high: 1, medium: 2, low: 3 }
   const debtItems = openItems
     .filter((i) => i.type === 'tech_debt')
@@ -218,6 +220,9 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
           <CardContent>
             <span className="text-3xl font-bold">{openItems.length}</span>
             <p className="text-xs text-muted-foreground mt-1">
+              {openBuckets.active} active · {openBuckets.backlog} backlog
+            </p>
+            <p className="text-xs text-muted-foreground">
               {debtItems.length} tech debt · {openItems.length - debtItems.length} other
             </p>
           </CardContent>

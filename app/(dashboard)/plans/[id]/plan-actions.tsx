@@ -47,6 +47,8 @@ import {
 import type { CodePlanDetail } from '@/lib/db/queries'
 import type { TeamMember } from '@/lib/types'
 import { ActivationNotice, type ApprovalNeeds } from '@/components/activation-notice'
+import type { OpenLinkedWorkItem } from '@/lib/db/close-out'
+import { CloseOutWorkItems, defaultCloseOutSelection } from '@/components/close-out-work-items'
 
 const PLAN_TYPES = [
   { value: 'feature', label: 'Feature' },
@@ -69,13 +71,28 @@ interface Props {
 
 export type PlanActivation = { allowed: boolean; warning: string | null; reasons: string[]; blockedByWorkflow: boolean; level: string }
 
-export function PlanStatusButtons({ plan, activation = null }: {
+export function PlanStatusButtons({ plan, activation = null, openWorkItems = [] }: {
   plan: CodePlanDetail
   /** From checkActivation, for editors of a draft plan. Explained by PlanActivationNotice. */
   activation?: PlanActivation | null
+  /** Linked work items still open; the complete dialog offers to resolve them. */
+  openWorkItems?: OpenLinkedWorkItem[]
 }) {
   const [isPending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
+  const [confirmComplete, setConfirmComplete] = useState(false)
+  const [toResolve, setToResolve] = useState<string[]>([])
+  const complete = (resolveIds: string[]) => startTransition(async () => {
+    const res = await completePlanAction(plan.id, resolveIds)
+    if (res.resolved) toast.success(`Resolved ${res.resolved} work item${res.resolved === 1 ? '' : 's'}`)
+    setConfirmComplete(false)
+  })
+  // Nothing to decide when no linked item is open: complete in one click, as before.
+  const startComplete = () => {
+    if (openWorkItems.length === 0) return complete([])
+    setToResolve(defaultCloseOutSelection(openWorkItems))
+    setConfirmComplete(true)
+  }
   const activate = () => startTransition(async () => {
     setError(null)
     const res = await activatePlanAction(plan.id)
@@ -95,11 +112,29 @@ export function PlanStatusButtons({ plan, activation = null }: {
         <Button
           variant="secondary"
           disabled={isPending}
-          onClick={() => startTransition(() => completePlanAction(plan.id))}
+          onClick={startComplete}
         >
-          {isPending ? 'Completing…' : 'Mark Complete'}
+          {isPending ? 'Completing…' : openWorkItems.length > 0 ? 'Mark Complete…' : 'Mark Complete'}
         </Button>
       )}
+      <Dialog open={confirmComplete} onOpenChange={setConfirmComplete}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Complete this plan?</DialogTitle>
+            <DialogDescription>
+              Completing a plan doesn&apos;t close its work items. Tick the ones this plan delivered; leave
+              follow-ups open.
+            </DialogDescription>
+          </DialogHeader>
+          <CloseOutWorkItems items={openWorkItems} selected={toResolve} onChange={setToResolve} scope="plan" />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmComplete(false)}>Cancel</Button>
+            <Button onClick={() => complete(toResolve)} disabled={isPending}>
+              {isPending ? 'Completing…' : toResolve.length > 0 ? `Complete and resolve ${toResolve.length}` : 'Complete Plan'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {error && <span role="alert" className="text-sm text-destructive">{error}</span>}
     </>
   )

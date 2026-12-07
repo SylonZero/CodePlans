@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { TRIAGE_LABELS } from '@/lib/intake-labels'
 import { triageStyles } from './triage-block'
+import { OPEN_WORK_ITEM_STATUSES, countWorkItemBuckets } from '@/lib/work-item-buckets'
 import { Filter, Plus, Circle, Play, CheckCircle2, Wrench, ExternalLink, List, Layers, ArrowDown, ArrowUp, ArrowUpDown, Tag, X } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { timeAgo } from '@/components/comments-panel'
@@ -182,9 +183,12 @@ export function WorkItemsClient({
   ]
   const pageItems = sortedItems.slice(page * pageSize, (page + 1) * pageSize)
 
-  const openStatuses: WorkItemStatus[] = ['open', 'planned', 'in_progress']
+  const openStatuses: readonly WorkItemStatus[] = OPEN_WORK_ITEM_STATUSES
+  // "Open" as one number only grows, so it is split: Active is being worked on
+  // (planned, in progress, or open on a plan past draft); Backlog is only recorded.
+  const buckets = countWorkItemBuckets(items)
   const stats = {
-    open: items.filter((i) => openStatuses.includes(i.status)).length,
+    ...buckets,
     in_progress: items.filter((i) => i.status === 'in_progress').length,
     resolved: items.filter((i) => i.status === 'resolved').length,
     techDebt: items.filter((i) => i.type === 'tech_debt' && openStatuses.includes(i.status)).length,
@@ -220,19 +224,25 @@ export function WorkItemsClient({
         <Card className="bg-card border-border">
           <CardContent className="pt-6">
             <div className="flex items-center gap-2">
-              <Circle className="h-5 w-5 text-muted-foreground" />
-              <span className="text-2xl font-bold">{stats.open}</span>
+              <Play className="h-5 w-5 text-chart-1" />
+              <span className="text-2xl font-bold">{stats.active}</span>
             </div>
-            <p className="text-sm text-muted-foreground">Open Items</p>
+            <p className="text-sm text-muted-foreground">Active</p>
+            <p className="text-xs text-muted-foreground" title="Planned, in progress, or open with a linked plan that is past draft">
+              {stats.in_progress} in progress · of {stats.open} open
+            </p>
           </CardContent>
         </Card>
         <Card className="bg-card border-border">
           <CardContent className="pt-6">
             <div className="flex items-center gap-2">
-              <Play className="h-5 w-5 text-chart-1" />
-              <span className="text-2xl font-bold">{stats.in_progress}</span>
+              <Circle className="h-5 w-5 text-muted-foreground" />
+              <span className="text-2xl font-bold">{stats.backlog}</span>
             </div>
-            <p className="text-sm text-muted-foreground">In Progress</p>
+            <p className="text-sm text-muted-foreground">Backlog</p>
+            <p className="text-xs text-muted-foreground" title="Open with no linked plan, or only draft plans">
+              Not planned yet · of {stats.open} open
+            </p>
           </CardContent>
         </Card>
         <Card className="bg-card border-border">

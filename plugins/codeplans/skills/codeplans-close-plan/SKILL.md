@@ -17,10 +17,19 @@ under **Settings → API Keys** and run
    every task should be `done` or deliberately dropped. Report anything open
    and ask how to proceed. Unfinished pieces can become work items
    (`create_work_item`) rather than blocking completion.
-3. **Resolve delivered work items**: `update_work_item_status` to `resolved`
-   for the linked items this plan delivered.
-4. **Complete**: ASK before calling `complete_plan`, because it posts
-   completion comments to linked tracker issues.
+3. **Decide which linked work items this plan delivered.** `get_code_plan`
+   lists them in `linkedWorkItems`. The ones still `open`, `planned` or
+   `in_progress` keep counting as open after the plan completes unless you
+   resolve them. Split them into delivered (resolve) and real follow-ups
+   (leave open). An item also linked to another draft or active plan stays
+   open unless this plan finished it.
+4. **Complete and resolve in one call**: ASK before calling `complete_plan`,
+   because it posts completion comments to linked tracker issues. Pass
+   `resolveLinkedWorkItems`: the ids of the delivered items, or `true` to
+   resolve every linked open item that is not mirrored from a tracker and not
+   on another open plan. Read the result: `resolvedWorkItems` is what closed,
+   `skippedWorkItems` says why something didn't, and `openLinkedWorkItems`
+   is what is still open. Tell the user about anything left open and why.
 5. **Design notes**: for each significantly changed asset,
    `record_design_note` with `assetId`, `codePlanId`, a `title`, and a one
    paragraph `body` on what changed structurally and why. Skip assets with

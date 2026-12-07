@@ -46,6 +46,7 @@ import type {
   AssetType,
 } from '@/lib/types'
 import { effectiveLayer } from '@/lib/types'
+import { planStaleReason } from '@/lib/work-item-buckets'
 
 // ---------------------------------------------------------------------------
 // Access control
@@ -389,6 +390,8 @@ export async function getCodePlans(userId: string, filters: PlanFilters = {}): P
       updatedById: codePlans.updatedById,
       updatedByKind: codePlans.updatedByKind,
       productName: products.name,
+      releaseName: releases.name,
+      releaseStatus: releases.status,
       taskCount: sql<number>`(
         select CAST(count(*) AS INTEGER) from tasks where tasks.code_plan_id = code_plans.id
       )`,
@@ -399,6 +402,7 @@ export async function getCodePlans(userId: string, filters: PlanFilters = {}): P
     })
     .from(codePlans)
     .innerJoin(products, eq(codePlans.productId, products.id))
+    .leftJoin(releases, eq(codePlans.releaseId, releases.id))
     .where(and(...conditions))
     .orderBy(desc(codePlans.updatedAt))
 
@@ -435,6 +439,9 @@ export async function getCodePlans(userId: string, filters: PlanFilters = {}): P
     ownerId: r.ownerId ?? undefined,
     specUrl: r.specUrl ?? undefined,
     releaseId: r.releaseId ?? undefined,
+    releaseName: r.releaseName ?? undefined,
+    releaseStatus: (r.releaseStatus as ReleaseStatus | null) ?? undefined,
+    stale: planStaleReason(r) ?? undefined,
     targetAssetIds: assetsByPlan.get(r.id) ?? [],
     assigneeIds: [...(assigneesByPlan.get(r.id) ?? [])],
     startDate: r.startDate ?? undefined,

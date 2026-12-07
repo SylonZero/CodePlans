@@ -84,7 +84,7 @@ command's options. Products can be given by slug, name or id.
 |---|---|
 | `codeplans plan create --product <slug> --title <t> [--type] [--asset <name>]… [--item <id>]… [--description … \| --description-file <path\|->] [--tag]… [--owner <email>] [--deadline <date>]` | Creates a draft plan. Assets are given by name |
 | `codeplans plan activate <planId>` | Moves a draft plan to active |
-| `codeplans plan complete <planId>` | Marks a plan completed |
+| `codeplans plan complete <planId> [--resolve-linked]` | Marks a plan completed and reports linked work items still open. `--resolve-linked` resolves the ones that are safe to (not mirrored, not on another open plan) |
 | `codeplans task add <planId> <title…> [--priority] [--assignee <email>] [--description]` | Adds a task. Re-adding the same title does nothing, so scripts can run again |
 | `codeplans task start\|done\|reset <taskId>` | Sets a task's status |
 | `codeplans item add --product <slug> --title <t> --type <type> [--severity] [--asset <name>] [--area] [--description] [--tag]…` | Files a work item |
