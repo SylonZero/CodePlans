@@ -10,7 +10,8 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Plus, Calendar, Users, Filter, ArrowUpRight, Clock, List, LayoutGrid } from 'lucide-react'
+import { Plus, Calendar, Users, Filter, ArrowUpRight, Clock, List, LayoutGrid, AlertTriangle } from 'lucide-react'
+import { PLAN_STALE_LABELS, type PlanStaleReason } from '@/lib/work-item-buckets'
 import type { CodePlanStatus, CodePlanType } from '@/lib/types'
 import { cn, formatDate } from '@/lib/utils'
 import { PLANS_VIEW_COOKIE, type PlansView } from '@/lib/plans-view-cookie'
@@ -31,6 +32,22 @@ type Plan = {
   progress: number
   taskCount: number
   completedTaskCount: number
+  releaseName?: string
+  /** Looks finished but isn't completed: every task done, or its release already shipped. */
+  stale?: PlanStaleReason
+}
+
+function StaleBadge({ plan }: { plan: Plan }) {
+  if (!plan.stale) return null
+  const detail = plan.stale === 'release_shipped' && plan.releaseName
+    ? `${plan.releaseName} shipped, but this plan was never completed`
+    : PLAN_STALE_LABELS[plan.stale]
+  return (
+    <Badge variant="secondary" className="bg-warning/20 text-warning text-xs" title={`${detail}. Complete it to close it out.`}>
+      <AlertTriangle className="mr-1 h-3 w-3" />
+      Stale
+    </Badge>
+  )
 }
 
 type Product = { id: string; name: string }
@@ -71,6 +88,7 @@ export function PlansClient({
   const [statusFilter, setStatusFilter] = useState<CodePlanStatus | 'all' | 'open'>('open')
   const [productFilter, setProductFilter] = useState<string>('all')
   const [view, setView] = useState<PlansView>(initialView)
+  const [staleOnly, setStaleOnly] = useState(false)
 
   function updateView(next: PlansView) {
     setView(next)
@@ -79,6 +97,7 @@ export function PlansClient({
 
   const filteredPlans = plans.filter((plan) => {
     if (mineOnly && plan.ownerId !== currentUserId && !plan.assigneeIds.includes(currentUserId ?? '')) return false
+    if (staleOnly) return !!plan.stale && (productFilter === 'all' || plan.productId === productFilter)
     if (statusFilter === 'open') {
       if (plan.status === 'completed' || plan.status === 'cancelled') return false
     } else if (statusFilter !== 'all' && plan.status !== statusFilter) return false
@@ -90,6 +109,7 @@ export function PlansClient({
     active: plans.filter((p) => p.status === 'active').length,
     draft: plans.filter((p) => p.status === 'draft').length,
     completed: plans.filter((p) => p.status === 'completed').length,
+    stale: plans.filter((p) => p.stale).length,
   }
 
   return (
@@ -138,6 +158,20 @@ export function PlansClient({
           </CardContent>
         </Card>
       </div>
+
+      {/* Stale: plans that look finished but were never completed */}
+      {stats.stale > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-md border border-warning/40 bg-warning/10 px-4 py-3 text-sm">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
+          <span className="min-w-0 flex-1">
+            {stats.stale} plan{stats.stale === 1 ? ' looks' : 's look'} finished but {stats.stale === 1 ? "isn't" : "aren't"} completed:
+            every task is done, or the release already shipped. Completing {stats.stale === 1 ? 'it' : 'them'} closes out the linked work items.
+          </span>
+          <Button variant="outline" size="sm" onClick={() => setStaleOnly((v) => !v)}>
+            {staleOnly ? 'Show all plans' : 'Show stale plans'}
+          </Button>
+        </div>
+      )}
 
       {/* Filters */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center mb-6">
@@ -232,9 +266,12 @@ export function PlansClient({
                     </Badge>
                   </TableCell>
                   <TableCell>
-                    <Badge variant="secondary" className={cn('text-xs', statusStyles[plan.status])}>
-                      {plan.status}
-                    </Badge>
+                    <div className="flex items-center gap-1.5">
+                      <Badge variant="secondary" className={cn('text-xs', statusStyles[plan.status])}>
+                        {plan.status}
+                      </Badge>
+                      <StaleBadge plan={plan} />
+                    </div>
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground max-w-[160px]">
                     <div className="truncate" title={plan.productName}>{plan.productName}</div>
@@ -271,6 +308,7 @@ export function PlansClient({
                     <Badge variant="secondary" className={cn('text-xs', statusStyles[plan.status])}>
                       {plan.status}
                     </Badge>
+                    <StaleBadge plan={plan} />
                   </div>
                   <p className="text-sm text-muted-foreground mb-3 line-clamp-2">{plan.description}</p>
                   <div className="flex items-center gap-3 text-sm text-muted-foreground flex-wrap">

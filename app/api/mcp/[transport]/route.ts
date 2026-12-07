@@ -59,6 +59,7 @@ import {
   moveAsset,
 } from '@/lib/db/mutations'
 import { getAssetOptions, getAssetDetail } from '@/lib/db/queries'
+import { completePlan, shipRelease, type CloseOutResult } from '@/lib/db/close-out'
 import { search, SEARCH_TYPES } from '@/lib/db/search'
 import { resolveAssigneeEmail } from '@/lib/mcp/users'
 import { paginate, compactWorkItem, compactSpec, DEFAULT_LIMIT, MAX_LIMIT } from '@/lib/mcp/list-shape'
@@ -70,6 +71,22 @@ const externalRefSchema = {
   externalKey: z.string().optional().describe('Where an outside report lives, unique per product, e.g. "owner/repo#123" or "forum:thread-88". Makes the item external and untriaged.'),
   externalUrl: z.string().url().optional(),
   externalState: z.string().optional().describe('Upstream state as the source reports it, e.g. "open" or "closed"'),
+}
+
+const resolveLinkedSchema = z.union([z.boolean(), z.array(z.string())]).optional().describe(
+  'Resolve linked work items that are still open, planned or in progress. true resolves every one that is safe to: not mirrored from a tracker, and not also linked to another draft or active plan. An array of work item ids resolves exactly those (use it to leave follow-ups open, or to resolve an item another plan still links). Omit to resolve nothing.',
+)
+
+/** The close-out part of a complete_plan / ship_release result. */
+function closeOutResult(c: CloseOutResult) {
+  return {
+    resolvedWorkItems: c.resolvedWorkItems,
+    ...(c.skippedWorkItems.length > 0 ? { skippedWorkItems: c.skippedWorkItems } : {}),
+    openLinkedWorkItems: c.openLinkedWorkItems,
+    ...(c.openLinkedWorkItems.length > 0
+      ? { closeOutHint: 'These linked work items are still open. Resolve the ones this delivered (resolveLinkedWorkItems, or update_work_item_status) and leave real follow-ups open.' }
+      : {}),
+  }
 }
 
 /** Guard: the key's user must be able to see the product. */
@@ -292,7 +309,7 @@ const handler = createMcpHandler(
 
     server.tool(
       'list_code_plans',
-      'List code plans with progress, optionally filtered by product/status/type.',
+      'List code plans with progress, optionally filtered by product/status/type. A plan with `stale` set looks finished but is not completed (all_tasks_done: active with every task done; release_shipped: its release shipped): close it out with complete_plan.',
       {
         productId: z.string().optional(),
         status: z.enum(['draft', 'active', 'completed', 'cancelled']).optional(),
@@ -672,15 +689,17 @@ const handler = createMcpHandler(
 
     server.tool(
       'complete_plan',
-      'Mark a code plan completed. Also posts completion comments to mirrored tracker issues linked to it.',
-      { id: z.string() },
-      async ({ id }, extra) => {
+      'Mark a code plan completed. Also posts completion comments to mirrored tracker issues linked to it. Completing does NOT resolve linked work items by default: the result lists the ones still open in openLinkedWorkItems. Pass resolveLinkedWorkItems to resolve the items this plan delivered in the same call, so they stop counting as open.',
+      { id: z.string(), resolveLinkedWorkItems: resolveLinkedSchema },
+      async ({ id, resolveLinkedWorkItems }, extra) => {
         await requireWriteTo(extra, { codePlanId: id })
         if (!(await getCodePlan(id, uid(extra)))) return json({ error: 'Plan not found or not accessible' })
-        const plan = await updateCodePlan(id, { status: 'completed' }, { id: uid(extra), kind: 'agent' })
+        const result = await completePlan(id, { resolveLinkedWorkItems: resolveLinkedWorkItems || undefined }, { id: uid(extra), kind: 'agent' })
+        if (!result) return json({ error: 'Plan not found' })
+        const { plan, ...closeOut } = result
         const { notifyPlanCompleted } = await import('@/lib/integrations/writeback')
         const commentsPosted = await notifyPlanCompleted(id)
-        return json({ ...plan, commentsPosted })
+        return json({ ...plan, commentsPosted, ...closeOutResult(closeOut) })
       },
     )
 
@@ -1095,19 +1114,28 @@ const handler = createMcpHandler(
 
     server.tool(
       'ship_release',
-      'Mark a release shipped, recording it in each stamped asset’s history. Warns about assets without a version stamp.',
-      { id: z.string() },
-      async ({ id }, extra) => {
+      'Mark a release shipped, recording it in each stamped asset’s history. Warns about assets without a version stamp. Shipping does NOT resolve work items by default: the result lists the ones linked to the release’s plans that are still open in openLinkedWorkItems. Pass resolveLinkedWorkItems to resolve the items this release delivered in the same call, so they stop counting as open.',
+      { id: z.string(), resolveLinkedWorkItems: resolveLinkedSchema },
+      async ({ id, resolveLinkedWorkItems }, extra) => {
         await requireWriteTo(extra, { releaseId: id })
         const release = await getRelease(id, uid(extra))
         if (!release) return json({ error: 'Release not found or not accessible' })
         const unversioned = release.assets.filter((a) => !a.version).map((a) => a.assetName)
-        const shipped = await updateRelease(id, { status: 'shipped' }, { id: uid(extra), kind: 'agent' })
+        const result = await shipRelease(id, { resolveLinkedWorkItems: resolveLinkedWorkItems || undefined }, { id: uid(extra), kind: 'agent' })
+        if (!result) return json({ error: 'Release not found' })
+        const { release: shipped, ...closeOut } = result
+        const unfinishedPlans = release.plans
+          .filter((p) => p.status === 'draft' || p.status === 'active')
+          .map((p) => ({ id: p.planId, title: p.title, status: p.status }))
         return json({
           release: shipped,
           ...(unversioned.length > 0
             ? { warning: `Shipped without version stamps on: ${unversioned.join(', ')}` }
             : {}),
+          ...(unfinishedPlans.length > 0
+            ? { unfinishedPlans, unfinishedPlansHint: 'These attached plans are not completed. Call complete_plan on each that this release delivered.' }
+            : {}),
+          ...closeOutResult(closeOut),
         })
       },
     )

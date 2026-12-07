@@ -25,6 +25,8 @@ import { Rocket, Play, Undo2, XCircle, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { setReleaseStatusAction, deleteReleaseAction } from '../../actions'
 import type { ReleaseStatus } from '@/lib/types'
+import type { OpenLinkedWorkItem } from '@/lib/db/close-out'
+import { CloseOutWorkItems, defaultCloseOutSelection } from '@/components/close-out-work-items'
 
 export function DeleteReleaseButton({
   releaseId,
@@ -80,17 +82,30 @@ export function ReleaseActions({
   releaseId,
   status,
   unversionedAssets,
+  openWorkItems = [],
+  unfinishedPlans = [],
 }: {
   releaseId: string
   status: ReleaseStatus
   unversionedAssets: string[]
+  /** Work items linked to the release's plans that are still open. */
+  openWorkItems?: OpenLinkedWorkItem[]
+  /** Titles of attached plans that are still draft or active. */
+  unfinishedPlans?: string[]
 }) {
   const [confirmShip, setConfirmShip] = useState(false)
+  const [toResolve, setToResolve] = useState<string[]>([])
   const [isPending, startTransition] = useTransition()
+
+  const openShipDialog = () => {
+    setToResolve(defaultCloseOutSelection(openWorkItems))
+    setConfirmShip(true)
+  }
 
   const setStatus = (next: ReleaseStatus) =>
     startTransition(async () => {
-      await setReleaseStatusAction(releaseId, next)
+      const res = await setReleaseStatusAction(releaseId, next, next === 'shipped' ? toResolve : [])
+      if (res.resolved) toast.success(`Resolved ${res.resolved} work item${res.resolved === 1 ? '' : 's'}`)
       setConfirmShip(false)
     })
 
@@ -104,7 +119,7 @@ export function ReleaseActions({
       )}
       {(status === 'planned' || status === 'in_progress') && (
         <>
-          <Button size="sm" onClick={() => setConfirmShip(true)} disabled={isPending}>
+          <Button size="sm" onClick={openShipDialog} disabled={isPending}>
             <Rocket className="mr-1.5 h-3.5 w-3.5" />
             Mark Shipped
           </Button>
@@ -138,6 +153,14 @@ export function ReleaseActions({
               )}
             </DialogDescription>
           </DialogHeader>
+          {unfinishedPlans.length > 0 && (
+            <p className="text-sm text-muted-foreground">
+              {unfinishedPlans.length === 1 ? 'One attached plan is' : `${unfinishedPlans.length} attached plans are`} not
+              completed: <span className="font-medium text-foreground">{unfinishedPlans.join(', ')}</span>. Shipping
+              leaves {unfinishedPlans.length === 1 ? 'it' : 'them'} as {unfinishedPlans.length === 1 ? 'it is' : 'they are'}.
+            </p>
+          )}
+          <CloseOutWorkItems items={openWorkItems} selected={toResolve} onChange={setToResolve} scope="release" />
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmShip(false)}>
               Cancel

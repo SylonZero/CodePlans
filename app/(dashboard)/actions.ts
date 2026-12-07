@@ -16,6 +16,7 @@ import { db } from '@/lib/db'
 import { users, organizationMembers, organizations, emailVerificationTokens, integrations, products } from '@/lib/db/schema'
 import { eq, and, gt } from 'drizzle-orm'
 import { triageWorkItem, IntakeError } from '@/lib/db/intake'
+import { completePlan, shipRelease } from '@/lib/db/close-out'
 import { ReviewGateError } from '@/lib/db/workflow'
 import type { DeclineReason, TriageState } from '@/lib/db/schema.sqlite'
 import {
@@ -359,15 +360,18 @@ export async function activatePlanAction(id: string) {
   return {}
 }
 
-export async function completePlanAction(id: string) {
+/** `resolveWorkItemIds`: the linked open work items ticked in the complete dialog. */
+export async function completePlanAction(id: string, resolveWorkItemIds: string[] = []) {
   await requireWriter({ codePlanId: id })
-  const plan = await updateCodePlan(id, { status: 'completed' }, await currentEditor())
-  if (plan) {
+  const result = await completePlan(id, { resolveLinkedWorkItems: resolveWorkItemIds.length ? resolveWorkItemIds : undefined }, await currentEditor())
+  if (result) {
     // Write-back: comment on mirrored tracker issues linked to this plan.
     const { notifyPlanCompleted } = await import('@/lib/integrations/writeback')
     await notifyPlanCompleted(id)
   }
   revalidatePath(`/plans/${id}`)
+  if (result?.resolvedWorkItems.length) revalidatePath('/work-items')
+  return { resolved: result?.resolvedWorkItems.length ?? 0 }
 }
 
 export async function deleteCodePlanAction(id: string) {
@@ -1035,11 +1039,24 @@ export async function updateReleaseAction(id: string, formData: FormData) {
   revalidatePath('/releases')
 }
 
-export async function setReleaseStatusAction(id: string, status: 'planned' | 'in_progress' | 'shipped' | 'abandoned') {
+/** `resolveWorkItemIds` applies when shipping: the linked open work items ticked in the ship dialog. */
+export async function setReleaseStatusAction(
+  id: string,
+  status: 'planned' | 'in_progress' | 'shipped' | 'abandoned',
+  resolveWorkItemIds: string[] = [],
+) {
   await requireWriter({ releaseId: id })
-  await updateRelease(id, { status }, await currentEditor())
+  let resolved = 0
+  if (status === 'shipped') {
+    const result = await shipRelease(id, { resolveLinkedWorkItems: resolveWorkItemIds.length ? resolveWorkItemIds : undefined }, await currentEditor())
+    resolved = result?.resolvedWorkItems.length ?? 0
+  } else {
+    await updateRelease(id, { status }, await currentEditor())
+  }
   revalidatePath(`/releases/${id}`)
   revalidatePath('/releases')
+  if (resolved) revalidatePath('/work-items')
+  return { resolved }
 }
 
 export async function deleteReleaseAction(id: string) {

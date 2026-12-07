@@ -70,14 +70,23 @@ export const planActivate: Command = {
   },
 }
 
+type Completed = Created & { resolvedWorkItems?: unknown[]; openLinkedWorkItems?: { title: string }[] }
+
 export const planComplete: Command = {
   name: 'plan complete',
-  summary: 'Mark a plan completed',
-  usage: 'codeplans plan complete <planId>',
+  summary: 'Mark a plan completed (linked work items stay open unless --resolve-linked)',
+  usage: 'codeplans plan complete <planId> [--resolve-linked]',
+  options: { 'resolve-linked': { type: 'boolean' } },
   minArgs: 1,
-  async run(ctx, [id]) {
-    const plan = await ctx.client().call<Created>('complete_plan', { id })
-    done(ctx, plan, `Completed "${plan.title ?? id}"`)
+  async run(ctx, [id], values) {
+    const plan = await ctx.client().call<Completed>('complete_plan', {
+      id, ...(values['resolve-linked'] ? { resolveLinkedWorkItems: true } : {}),
+    })
+    const resolved = plan.resolvedWorkItems?.length ?? 0
+    const open = plan.openLinkedWorkItems ?? []
+    done(ctx, plan, `Completed "${plan.title ?? id}"`
+      + (resolved ? `, resolved ${resolved} linked work item${resolved === 1 ? '' : 's'}` : '')
+      + (open.length ? `. Still open: ${open.map((i) => i.title).join('; ')}` : ''))
   },
 }
 

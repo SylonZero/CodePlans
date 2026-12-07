@@ -176,6 +176,10 @@ export interface CodePlan extends Attribution {
   ownerId?: string
   specUrl?: string
   releaseId?: string
+  /** Set on plan lists (getCodePlans): the attached release, and why an unfinished plan looks finished. */
+  releaseName?: string
+  releaseStatus?: ReleaseStatus
+  stale?: 'all_tasks_done' | 'release_shipped'
   source?: ItemSource
   connectionId?: string
   externalKey?: string
