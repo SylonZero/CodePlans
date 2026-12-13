@@ -369,6 +369,11 @@ export async function approveSpec(input: z.input<typeof approveItemInput>, actor
     const v = await subjectVersion('spec', spec.id)
     // Checked before anything is written, so a stale call doesn't even open a review.
     assertExpectedVersion(item.expectedVersion, v)
+    // Same for a ratification that can't be recorded: refuse it before a review is opened for it.
+    if (item.ratified) {
+      if (!item.ratificationNote) throw new Error('Ratifying needs a note: who approved, when, and through what channel')
+      if (!(await canRatify(actor.id, spec.productId))) throw new ForbiddenError(RATIFY_FORBIDDEN)
+    }
     let review = await getOpenReview('spec', spec.id)
     if (!review && await isApprovedNow('spec', spec.id)) {
       out.approved = out.alreadyApproved = true
