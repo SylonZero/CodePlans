@@ -484,10 +484,14 @@ async function buildReviewQueue(userId: string, ctx: WorkContext, awaiting: Revi
       ...itemRows.filter((w) => mine.some((l) => l.targetType === 'work_item' && l.targetId === w.id) && w.assetId).map((w) => w.assetId!),
     ]
   }
+  // Product admins (org owners/admins, solo owners) answer for everything unreviewed in it, after any closer responsibility.
+  const adminProducts: string[] = []
+  for (const id of productIds) if ((await getProductRole(userId, id)) === 'admin') adminProducts.push(id)
   const responsibleFor = (productId: string, assetIds: string[], area: string | null | undefined, isSpec: boolean): { reason: string; lenses: Lens[] } | null => {
     if (assetIds.some((a) => ownedAssetIds.includes(a))) return { reason: 'code_owner', lenses: ['code_owner'] }
     if (isSpec && architectOf.some((a) => a.productId === productId && (!a.area || a.area.toLowerCase() === (area ?? '').toLowerCase()))) return { reason: 'architect', lenses: ['architect'] }
     if (emProducts.includes(productId)) return { reason: 'eng_manager', lenses: ['eng_manager'] }
+    if (adminProducts.includes(productId)) return { reason: 'admin', lenses: ['eng_manager'] }
     return null
   }
   const [specInfo, planInfo] = await Promise.all([
@@ -601,7 +605,7 @@ async function buildReviewQueue(userId: string, ctx: WorkContext, awaiting: Revi
       key, subjectType: c.subjectType, subjectId: c.subjectId, title: spec?.title ?? plan!.title, productId: c.productId, product: productName.get(c.productId) ?? '',
       section, verb, reason: c.reason, lenses: c.lenses, why: rankWhy(factors), score: rankScore(factors),
       effort: effortOf({ bodyLength: (spec?.body ?? plan?.description ?? '').length, linkedSpecs: isSpec ? 0 : (planSpecs.get(c.subjectId) ?? []).length, versionsBehind }),
-      reviewId: r?.id ?? info.reviewId, reviewState: info.reviewState, requestedVia: r?.requestedVia ?? null, agentInvolved: r?.agentInvolved ?? info.agentInvolved,
+      reviewId: r?.id ?? info.reviewId, reviewState: info.reviewState, requestedVia: r?.requestedVia ?? (staleReview?.requestedByKind as 'user' | 'agent' | undefined) ?? null, agentInvolved: r?.agentInvolved ?? info.agentInvolved,
       // With no review yet, approving opens one with the person as a required reviewer.
       version, deliveryState: delivery, versionsBehind, required: factors.required, dueAt: r?.dueAt ?? null, waitingOn: othersWaiting.map((p) => p.name),
       canDecide, canRatify: set.canRatify, workflowLevel: set.level, agentDecisions: set.agentDecisions,

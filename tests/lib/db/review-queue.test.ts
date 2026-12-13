@@ -73,6 +73,11 @@ describe('review queue', () => {
     expect(rows.find((r) => r.subjectId === own.id)).toBeUndefined()
   })
 
+  it('shows a product admin everything unreviewed in it, even with no responsibility there', async () => {
+    const s = await createSpec({ productId: F.productShared, title: 'Nobody owns this area', body: 'b', specType: 'feature', area: 'nowhere' }, ERIN)
+    expect((await everything(F.alice)).find((r) => r.subjectId === s.id)).toMatchObject({ section: 'unrequested', reason: 'admin', canDecide: true })
+  })
+
   it('interleaves specs and plans by rank and bundles a plan with its queued specs, specs first', async () => {
     const created = await spec('New endpoint', ERIN)
     await linkSpec(created.id, 'code_plan', F.planDraft, 'creates', F.alice)

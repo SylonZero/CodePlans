@@ -189,7 +189,8 @@ post. Raw HTML is never rendered, and `@` mentions are still highlighted.
    start, or the review is overdue), **look again** (the content changed
    since you decided), **catch up** (work in flight or delivered with no
    approval), **requested**, **unrequested** (nothing requested yet, under
-   your responsibility) and **optional**. Specs and plans are ranked
+   your responsibility, or anywhere in a product you administer) and
+   **optional**. Specs and plans are ranked
    together, and every row says why it is where it is. A plan and the specs
    it creates or revises arrive together, specs first.
 2. For the next few items, the agent reads the subject (and the pinned
