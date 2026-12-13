@@ -1729,8 +1729,35 @@ export async function getAnalytics(userId: string, productId?: string): Promise<
 // Activity feed
 // ---------------------------------------------------------------------------
 
+/** "via agent (key: laptop-claude)" for review actions an agent carried; nothing for the app. */
+export function viaPhrase(payload: Record<string, unknown>) {
+  if (payload.via !== 'agent') return ''
+  return payload.viaKeyName ? ` via agent (key: ${payload.viaKeyName})` : ' via agent'
+}
+
+/** Review actions in the feed, worded so an agent-recorded one never reads like a click in the app. */
+function reviewActivity(entityType: string, event: string, payload: Record<string, unknown>): { type: ActivityItem['type']; title: string } | null {
+  const noun = entityType === 'spec' ? 'a spec' : 'a code plan'
+  const v = typeof payload.version === 'number' ? ` (v${payload.version})` : ''
+  const via = viaPhrase(payload)
+  const type: ActivityItem['type'] = entityType === 'spec' ? 'spec_updated' : 'plan_updated'
+  const note = typeof payload.ratificationNote === 'string' ? payload.ratificationNote : ''
+  switch (event) {
+    case 'review_requested': return { type, title: `${Array.isArray(payload.added) ? 'added reviewers to' : 'requested a review of'} ${noun}${v}${payload.retroactive ? ' (retroactive)' : ''}${via}` }
+    case 'review_approved': return payload.ratified
+      ? { type, title: `ratified approval of ${noun}${v}${via}${note ? ` — "${note.length > 120 ? `${note.slice(0, 120)}…` : note}"` : ''}` }
+      : { type, title: `approved ${noun}${v}${via}` }
+    case 'review_changes_requested': return { type, title: `requested changes to ${noun}${v}${via}` }
+    case 'review_commented': return { type, title: `commented on the review of ${noun}${via}` }
+    case 'review_withdrawn': return { type, title: `withdrew the review of ${noun}${via}` }
+    case 'review_reviewer_removed': return { type, title: `removed a reviewer from ${noun}${via}` }
+    default: return null
+  }
+}
+
 /** Maps a sync_log row onto the feed's presentation type + verb. */
 function activityPresentation(entityType: string, event: string, payload: Record<string, unknown>): { type: ActivityItem['type']; title: string } | null {
+  if (event.startsWith('review_') && (entityType === 'spec' || entityType === 'code_plan')) return reviewActivity(entityType, event, payload)
   if (entityType === 'code_plan') {
     if (event === 'created') return { type: 'plan_created', title: 'created a code plan' }
     if (event === 'activated') return { type: 'plan_activated', title: 'activated a code plan' }

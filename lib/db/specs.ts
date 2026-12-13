@@ -1,4 +1,4 @@
-import { createdBy, editedBy, type ArtifactActor } from './attribution'
+import { createdBy, editedBy, viaPayload, type ApiKeyRef, type ArtifactActor } from './attribution'
 import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from './index'
@@ -6,7 +6,7 @@ import { assets, codePlans, codePlanAssets, products, reviews, specs, specLinks,
 import { productAccessWhere } from './queries'
 import { assertCanWrite } from './authz'
 import { logAudit } from './audit'
-import { bumpPlanRevision, onSubjectRevised } from './review-state'
+import { bumpPlanRevision, onSubjectRevised, specDeliveries, subjectReviewInfo, type DeliveryState, type SubjectReviewState } from './review-state'
 import { assertActivationAllowed } from './workflow'
 
 export const specTargetType = z.enum(['asset', 'work_item', 'code_plan'])
@@ -126,7 +126,7 @@ export async function createSpec(input: z.input<typeof specInput>, userId: strin
 /** Spec lifecycle events go to the shared activity stream with the spec's product. */
 export async function auditSpec(spec: Pick<Spec, 'id' | 'title' | 'productId' | 'version' | 'specType'>, event: string, actor?: ArtifactActor, payload: Record<string, unknown> = {}) {
   await logAudit({ entityType: 'spec', entityId: spec.id, event, actor, productId: spec.productId,
-    payload: { title: spec.title, specType: spec.specType, version: spec.version, ...payload } })
+    payload: { title: spec.title, specType: spec.specType, version: spec.version, ...(actor?.key ? viaPayload(actor) : {}), ...payload } })
 }
 
 /** Name the revision for the activity feed: a status change reads differently from an edit. */
@@ -179,10 +179,11 @@ function updateEvent(old: Spec, spec: Spec, contentChanged: boolean) {
   return contentChanged ? 'revised' : 'details_changed'
 }
 
-export async function updateSpec(id: string, input: z.input<typeof specUpdateInput>, userId: string, actorKind: 'user' | 'agent' = 'user') {
+/** `key` is the API key an agent change arrived on; the activated event records it. */
+export async function updateSpec(id: string, input: z.input<typeof specUpdateInput>, userId: string, actorKind: 'user' | 'agent' = 'user', key?: ApiKeyRef) {
   const old = await requireSpec(id)
   await assertSpecProductWrite(userId, old.productId)
-  const actor = { id: userId, kind: actorKind }
+  const actor: ArtifactActor = { id: userId, kind: actorKind, ...(key ? { key } : {}) }
   if (input.status === 'active' && old.status !== 'active') {
     // A title or body edit in the same change makes a new version, which no approval covers yet.
     const changesContent = (input.title !== undefined && input.title !== old.title) || (input.body !== undefined && input.body !== old.body)
@@ -305,6 +306,40 @@ export async function listSpecs(userId: string, filters: { productId?: string; t
   const links = rows.length ? await db.select().from(specLinks).where(inArray(specLinks.specId, rows.map((r) => r.spec.id))) : []
   return rows.map(({ spec }) => ({ ...spec, links: links.filter((l) => l.specId === spec.id) }))
     .filter((s) => !filters.targetType || s.links.some((l) => l.targetType === filters.targetType && l.targetId === filters.targetId))
+}
+
+export const SPEC_STATUSES = ['draft', 'in_review', 'active', 'superseded', 'archived'] as const
+export const SUBJECT_REVIEW_STATES = ['none', 'open', 'changes_requested', 'approved', 'stale'] as const satisfies readonly SubjectReviewState[]
+export const DELIVERY_STATES = ['not_started', 'in_flight', 'delivered'] as const satisfies readonly DeliveryState[]
+
+export type SpecReviewFilters = {
+  status?: (typeof SPEC_STATUSES)[number][]
+  reviewState?: SubjectReviewState[]
+  deliveryState?: DeliveryState[]
+  /** Specs whose current content no approval covers, excluding superseded and archived. */
+  needsApproval?: boolean
+}
+
+/**
+ * listSpecs plus where each spec stands in review and delivery, for a review
+ * worklist: review state, whether an approval covers the current content,
+ * and how far the linked plans have got.
+ */
+export async function listSpecsWithReview(userId: string, filters: Parameters<typeof listSpecs>[1] & SpecReviewFilters = {}) {
+  const { status, reviewState, deliveryState, needsApproval, ...base } = filters
+  const rows = (await listSpecs(userId, base)).filter((s) => !status?.length || (status as string[]).includes(s.status))
+  const [info, delivery] = await Promise.all([subjectReviewInfo('spec', rows), specDeliveries(rows.map((s) => s.id))])
+  return rows.map((s) => {
+    const r = info.get(s.id)!
+    const d = delivery.get(s.id)!
+    return {
+      ...s, reviewState: r.reviewState, reviewId: r.reviewId, agentInvolved: r.agentInvolved, approvedNow: r.approvedNow,
+      lastApprovedVersion: r.lastApprovedVersion, deliveryState: d.deliveryState, plans: d.plans,
+      needsApproval: !r.approvedNow && s.status !== 'superseded' && s.status !== 'archived',
+    }
+  }).filter((s) => (!reviewState?.length || reviewState.includes(s.reviewState))
+    && (!deliveryState?.length || deliveryState.includes(s.deliveryState))
+    && (!needsApproval || s.needsApproval))
 }
 
 export async function getAssetSpecs(assetId: string, userId: string) {

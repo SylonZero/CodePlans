@@ -117,11 +117,12 @@ describe('decisions pinned to a version', () => {
     expect(await lastApprovedVersion('spec', spec.id)).toBe(2)
   })
 
-  it('only lets human reviewers on the review decide', async () => {
+  it('only lets reviewers on the review decide', async () => {
     const spec = await apiSpec()
     const review = await requestReview({ subjectType: 'spec', subjectId: spec.id }, { id: F.alice })
     await expect(decideReview(review.id, 'approved', undefined, { id: F.alice })).rejects.toThrow('Only reviewers')
-    await expect(decideReview(review.id, 'approved', undefined, { id: F.bob, kind: 'agent' })).rejects.toThrow('Agents')
+    // Through an agent, a decision must name the version the person reviewed.
+    await expect(decideReview(review.id, 'approved', undefined, { id: F.bob, kind: 'agent' })).rejects.toThrow('expectedVersion')
     await expect(decideReview(review.id, 'approved', undefined, { id: F.carol })).rejects.toThrow('accessible')
   })
 

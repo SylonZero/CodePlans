@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { db } from './index'
-import { codePlans, reviewParticipants, reviews, specRevisions, specs } from './schema'
+import { assetCapabilities, codePlans, reviewParticipants, reviews, specLinks, specRevisions, specs, tasks } from './schema'
 import type { ReviewState, ReviewSubjectType } from './schema.sqlite'
 import type { NotificationInput } from './notifications'
 
@@ -122,6 +122,35 @@ export async function lastApprovedVersion(subjectType: ReviewSubjectType, subjec
   return row?.v ?? null
 }
 
+export type ApprovalProvenance = {
+  reviewId: string
+  /** At least one approval it rests on was recorded through an agent. */
+  agentRecorded: boolean
+  /** At least one approval it rests on ratifies an approval given outside CodePlans. */
+  ratified: boolean
+  retroactive: boolean
+  approvals: { userId: string; decidedVia: 'user' | 'agent'; keyName: string | null; ratified: boolean; ratificationNote: string | null; decidedAt: Date | null }[]
+}
+
+/**
+ * How the approval that covers the subject's current content was recorded,
+ * or null when none covers it. Chips, the activation warning and the review
+ * gate hook read this so agent-recorded and ratified approvals never pass
+ * as plain clicks.
+ */
+export async function approvalProvenance(subjectType: ReviewSubjectType, subjectId: string): Promise<ApprovalProvenance | null> {
+  const [review] = await db.select().from(reviews)
+    .where(and(eq(reviews.subjectType, subjectType), eq(reviews.subjectId, subjectId), isNotNull(reviews.approvedVersion), inArray(reviews.state, ['approved', 'stale'])))
+    .orderBy(desc(reviews.approvedVersion), desc(reviews.closedAt)).limit(1)
+  if (!review || !decisionIsCurrent(review.approvedVersion, await subjectVersion(subjectType, subjectId))) return null
+  const approvals = (await db.select().from(reviewParticipants).where(and(eq(reviewParticipants.reviewId, review.id), eq(reviewParticipants.decision, 'approved'))))
+    .map((p) => ({ userId: p.userId, decidedVia: (p.decidedVia ?? 'user') as 'user' | 'agent', keyName: p.decidedViaKeyName, ratified: p.ratified, ratificationNote: p.ratificationNote, decidedAt: p.decidedAt }))
+  return {
+    reviewId: review.id, retroactive: review.retroactive, approvals,
+    agentRecorded: approvals.some((a) => a.decidedVia === 'agent'), ratified: approvals.some((a) => a.ratified),
+  }
+}
+
 /** True when an approval still covers the subject's current content. */
 export async function isApprovedNow(subjectType: ReviewSubjectType, subjectId: string): Promise<boolean> {
   const [approved, v] = await Promise.all([lastApprovedVersion(subjectType, subjectId), subjectVersion(subjectType, subjectId)])
@@ -136,4 +165,91 @@ export async function isApprovedNow(subjectType: ReviewSubjectType, subjectId: s
 export async function bumpPlanRevision(planId: string, actorId?: string) {
   const [plan] = await db.update(codePlans).set({ revision: sql`${codePlans.revision} + 1` }).where(eq(codePlans.id, planId)).returning({ id: codePlans.id })
   if (plan) await onSubjectRevised('code_plan', planId, actorId)
+}
+
+/**
+ * Where the work a spec describes stands, from plans linked to it with a
+ * creates or revises relationship (references don't count; cancelled plans
+ * are ignored):
+ *  - delivered: a plan completed and none is still draft or active;
+ *  - in_flight: a plan is active or has started work;
+ *  - not_started: otherwise, including specs with no such plans.
+ * `pinnedVersion` is the newest spec version a completed plan's delivery
+ * recorded (via graduated capabilities), when known.
+ */
+export type DeliveryState = 'not_started' | 'in_flight' | 'delivered'
+export type SpecDelivery = { deliveryState: DeliveryState; plans: { draft: number; active: number; completed: number }; pinnedVersion: number | null }
+
+export async function specDeliveries(specIds: string[]): Promise<Map<string, SpecDelivery>> {
+  const out = new Map<string, SpecDelivery>()
+  for (const id of specIds) out.set(id, { deliveryState: 'not_started', plans: { draft: 0, active: 0, completed: 0 }, pinnedVersion: null })
+  if (!specIds.length) return out
+  const links = (await db.select().from(specLinks).where(and(inArray(specLinks.specId, specIds), eq(specLinks.targetType, 'code_plan'))))
+    .filter((l) => l.relationshipType === 'creates' || l.relationshipType === 'revises')
+  if (!links.length) return out
+  const planIds = [...new Set(links.map((l) => l.targetId))]
+  const [plans, started, pins] = await Promise.all([
+    db.select({ id: codePlans.id, status: codePlans.status }).from(codePlans).where(inArray(codePlans.id, planIds)),
+    db.select({ planId: tasks.codePlanId }).from(tasks).where(and(inArray(tasks.codePlanId, planIds), inArray(tasks.status, ['in_progress', 'done']))),
+    db.select({ specId: assetCapabilities.sourceSpecId, planId: assetCapabilities.originCodePlanId, version: assetCapabilities.sourceSpecVersion }).from(assetCapabilities)
+      .where(and(inArray(assetCapabilities.sourceSpecId, specIds), isNotNull(assetCapabilities.sourceSpecVersion))),
+  ])
+  const status = new Map(plans.map((p) => [p.id, p.status as string]))
+  const hasStarted = new Set(started.map((t) => t.planId))
+  for (const id of specIds) {
+    const mine = links.filter((l) => l.specId === id).map((l) => l.targetId).filter((pid) => status.has(pid) && status.get(pid) !== 'cancelled')
+    const count = (s: string) => mine.filter((pid) => status.get(pid) === s).length
+    const counts = { draft: count('draft'), active: count('active'), completed: count('completed') }
+    const deliveryState: DeliveryState = counts.completed > 0 && counts.draft === 0 && counts.active === 0 ? 'delivered'
+      : counts.active > 0 || counts.completed > 0 || mine.some((pid) => hasStarted.has(pid)) ? 'in_flight' : 'not_started'
+    const completed = new Set(mine.filter((pid) => status.get(pid) === 'completed'))
+    const pinned = pins.filter((p) => p.specId === id && p.planId && completed.has(p.planId)).map((p) => p.version!)
+    out.set(id, { deliveryState, plans: counts, pinnedVersion: pinned.length ? Math.max(...pinned) : null })
+  }
+  return out
+}
+
+/** A plan's delivery is its own status (cancelled plans aren't reviewable). */
+export function planDeliveryState(status: string): DeliveryState {
+  return status === 'completed' ? 'delivered' : status === 'active' ? 'in_flight' : 'not_started'
+}
+
+export type SubjectReviewState = 'none' | 'open' | 'changes_requested' | 'approved' | 'stale'
+export type SubjectReviewInfo = {
+  reviewState: SubjectReviewState
+  /** The open review, else the most recent one. */
+  reviewId: string | null
+  openReview: typeof reviews.$inferSelect | null
+  agentInvolved: boolean
+  approvedNow: boolean
+  lastApprovedVersion: number | null
+}
+
+/**
+ * Review standing for many subjects at once (list rows and the review
+ * queue). Content history is only read for subjects whose last approval is
+ * older than their version, where status-only versions might still be covered.
+ */
+export async function subjectReviewInfo(subjectType: ReviewSubjectType, subjects: { id: string; version: number }[]): Promise<Map<string, SubjectReviewInfo>> {
+  const out = new Map<string, SubjectReviewInfo>()
+  if (!subjects.length) return out
+  const rows = await db.select().from(reviews)
+    .where(and(eq(reviews.subjectType, subjectType), inArray(reviews.subjectId, subjects.map((s) => s.id)))).orderBy(desc(reviews.requestedAt))
+  const parts = rows.length ? await db.select({ reviewId: reviewParticipants.reviewId, decision: reviewParticipants.decision, decidedVia: reviewParticipants.decidedVia })
+    .from(reviewParticipants).where(inArray(reviewParticipants.reviewId, rows.map((r) => r.id))) : []
+  for (const s of subjects) {
+    const mine = rows.filter((r) => r.subjectId === s.id)
+    const open = mine.find((r) => OPEN_STATES.includes(r.state as ReviewState)) ?? null
+    const approvedVersions = mine.filter((r) => (r.state === 'approved' || r.state === 'stale') && r.approvedVersion !== null).map((r) => r.approvedVersion!)
+    const lastApproved = approvedVersions.length ? Math.max(...approvedVersions) : null
+    const approvedNow = lastApproved !== null && (lastApproved >= s.version || decisionIsCurrent(lastApproved, await subjectVersion(subjectType, s.id)))
+    const shown = open ?? mine[0] ?? null
+    const agentInvolved = !!shown && (shown.requestedByKind === 'agent' || shown.closedVia === 'agent'
+      || parts.some((p) => p.reviewId === shown.id && p.decision !== 'pending' && p.decidedVia === 'agent'))
+    out.set(s.id, {
+      reviewState: open ? open.state as SubjectReviewState : approvedNow ? 'approved' : lastApproved !== null ? 'stale' : 'none',
+      reviewId: shown?.id ?? null, openReview: open, agentInvolved, approvedNow, lastApprovedVersion: lastApproved,
+    })
+  }
+  return out
 }
