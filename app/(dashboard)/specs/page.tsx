@@ -5,7 +5,7 @@ import { canWriteProduct } from '@/lib/db/authz'
 import { getProductScope } from '@/lib/product-scope'
 import { SpecsClient, type SpecListRow } from './specs-client'
 import { SpecCreatePanel } from './spec-create-panel'
-import { openReviewStates } from '@/lib/db/reviews'
+import { approvalChips, openReviewStates } from '@/lib/db/reviews'
 import { countOpenThreads } from '@/lib/db/comments'
 
 export default async function SpecsPage() {
@@ -19,7 +19,9 @@ export default async function SpecsPage() {
   ])
   const productNames = new Map(products.map((p) => [p.id, p.name]))
   const ids = specRows.map((s) => s.id)
-  const [reviewStates, threadCounts] = await Promise.all([openReviewStates('spec', ids), countOpenThreads('spec', ids)])
+  const [reviewStates, threadCounts, approvals] = await Promise.all([
+    openReviewStates('spec', ids), countOpenThreads('spec', ids), approvalChips('spec', specRows.map((s) => ({ id: s.id, version: s.version }))),
+  ])
   const writable = (await Promise.all(products.map(async (p) => ((await canWriteProduct(user.id, p.id)) ? p : null))))
     .filter((p): p is (typeof products)[number] => p !== null)
     .map((p) => ({ id: p.id, name: p.name }))
@@ -38,6 +40,7 @@ export default async function SpecsPage() {
     linkCount: s.links.length,
     reviewState: reviewStates.get(s.id) ?? null,
     openThreads: threadCounts.get(s.id) ?? 0,
+    approval: approvals.get(s.id) ?? null,
   }))
 
   return (

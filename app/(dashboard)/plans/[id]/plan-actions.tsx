@@ -69,7 +69,7 @@ interface Props {
   teamMembers: TeamMember[]
 }
 
-export type PlanActivation = { allowed: boolean; warning: string | null; reasons: string[]; blockedByWorkflow: boolean; level: string }
+export type PlanActivation = { allowed: boolean; warning: string | null; reasons: string[]; blockedByWorkflow: boolean; level: string; approvalNote?: string | null }
 
 export function PlanStatusButtons({ plan, activation = null, openWorkItems = [] }: {
   plan: CodePlanDetail
@@ -163,10 +163,12 @@ export function PlanActivationNotice({ plan, activation, needs }: { plan: CodePl
       title={activation.blockedByWorkflow ? 'This plan can’t be activated yet: the product uses a gated review workflow.' : 'Activation is blocked.'}
       otherReasons={activation.blockedByWorkflow ? activation.reasons.slice(1) : activation.reasons} />
   }
-  return confirming
-    ? <ActivationNotice tone="warning" needs={needs} pending={isPending} onActivateAnyway={activate}
+  if (confirming) {
+    return <ActivationNotice tone="warning" needs={needs} pending={isPending} onActivateAnyway={activate}
       title={`Activate without an approval? The product uses a ${activation.level} review workflow.`} />
-    : null
+  }
+  // An approval covers it, but it was agent-recorded or ratified: say so before it goes active.
+  return activation.approvalNote ? <p className="text-sm text-muted-foreground">{activation.approvalNote}</p> : null
 }
 
 export function DeletePlanButton({

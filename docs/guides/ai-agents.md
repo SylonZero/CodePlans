@@ -42,7 +42,7 @@ the server and adds the CodePlans [agent skills](agent-skills.md):
 | Releases & history | `list_releases` · `get_release` · `get_asset_history` |
 | Asset record | `get_asset_record` |
 | Specs | `get_spec` · `list_specs` · `list_spec_revisions` · `get_spec_revision` |
-| People & reviews | `list_product_people` · `get_review` · `list_reviews` · `list_comments` |
+| People & reviews | `list_product_people` · `get_review` · `list_reviews` · `get_review_queue` · `list_comments` |
 | My work | `get_my_work` · `list_notifications` |
 
 **Write** (write-scope key):
@@ -58,7 +58,8 @@ the server and adds the CodePlans [agent skills](agent-skills.md):
 | History | `record_design_note` |
 | Asset record | `graduate_work_item` |
 | Specs | `create_spec` · `update_spec` · `supersede_spec` · `link_spec` · `unlink_spec` |
-| Collaboration | `add_comment` · `resolve_comment` · `request_review` (agents can't approve) |
+| Collaboration | `add_comment` · `resolve_comment` · `request_review` |
+| Reviews (the key owner's own decisions) | `decide_review` · `approve_spec` · `add_reviewers` · `remove_reviewer` · `withdraw_review` |
 | Responsibilities | `assign_responsibility` · `remove_responsibility` |
 | Notifications | `mark_notifications_done` |
 | Archive & delete | `archive_product` · `restore_product` · `archive_asset` · `restore_asset` · `delete_code_plan` · `delete_work_item` · `delete_task` · `delete_release` |

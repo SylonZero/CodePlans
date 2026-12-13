@@ -128,23 +128,28 @@ async function reviewDraft(e: AuditEvent, who: string, title: string): Promise<D
   if (!review) return null
   const noun = e.entityType === 'spec' ? 'spec' : 'plan'
   const v = e.payload.version ? ` v${e.payload.version}` : ''
+  // Agent-carried review actions say so: "Dana approved v3 via agent".
+  const via = e.payload.via === 'agent' ? ' via agent' : ''
   const owners = [...(review.requestedById ? [{ userId: review.requestedById, reason: 'requester' }] : []), ...(await subjectAuthor(e.entityType, e.entityId))]
   switch (e.event) {
     case 'review_requested': {
       // A review that gained reviewers notifies only the people added.
       const added = e.payload.added as string[] | undefined
       const parts = (await db.select().from(reviewParticipants).where(eq(reviewParticipants.reviewId, reviewId))).filter((p) => !added || added.includes(p.userId))
-      return { eventType: 'review.requested', title: `${who} asked you to review ${title}${v}`, broadcastTitle: `${who} requested a review of ${title}${v}`, summary: review.note ?? '',
+      return { eventType: 'review.requested', title: `${who} asked you to review ${title}${v}${via}`, broadcastTitle: `${who} requested a review of ${title}${v}${via}`, summary: review.note ?? '',
         recipients: parts.map((p) => ({ userId: p.userId, reason: p.reason === 'requested' ? 'reviewer' : p.reason })) }
     }
     case 'review_changes_requested':
-      return { eventType: 'review.changes_requested', title: `${who} requested changes to ${title}${v}`, recipients: owners }
-    case 'review_approved':
-      return e.payload.state === 'approved'
-        ? { eventType: 'review.approved', title: `${title}${v} was approved`, summary: `The ${noun}'s review is complete.`, recipients: owners }
-        : null
+      return { eventType: 'review.changes_requested', title: `${who} requested changes to ${title}${v}${via}`, recipients: owners }
+    case 'review_approved': {
+      if (e.payload.state !== 'approved') return null
+      const ratified = e.payload.ratified ? ` Ratified: ${String(e.payload.ratificationNote ?? '')}` : ''
+      const what = e.payload.ratified ? `${who} ratified approval of ${title}${v}${via}` : via ? `${who} approved ${title}${v}${via}` : `${title}${v} was approved`
+      return { eventType: 'review.approved', title: what,
+        summary: `The ${noun}'s review is complete.${ratified}`, recipients: owners }
+    }
     case 'review_commented':
-      return { eventType: 'review.commented', title: `${who} commented on the review of ${title}`, recipients: owners }
+      return { eventType: 'review.commented', title: `${who} commented on the review of ${title}${via}`, recipients: owners }
     default: return null
   }
 }
@@ -170,7 +175,8 @@ async function commentDraft(e: AuditEvent, who: string, title: string): Promise<
 }
 
 async function draftFor(e: AuditEvent): Promise<Draft | null> {
-  const who = await actorName(e.actorId, e.actorKind)
+  // Review events carry the person's name and say "via agent" themselves.
+  const who = await actorName(e.actorId, e.event.startsWith('review_') && e.payload.via ? 'user' : e.actorKind)
   const title = String(e.payload.title ?? e.payload.name ?? '')
   if (e.event.startsWith('review_')) return reviewDraft(e, who, title)
   if (e.event === 'commented' || e.event === 'comment_replied') return commentDraft(e, who, title)

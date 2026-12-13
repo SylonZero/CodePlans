@@ -70,6 +70,7 @@ command's options. Products can be given by slug, name or id.
 | Command | What it shows |
 |---|---|
 | `codeplans me [--product <slug>]` | Reviews waiting on you, your assignments, overdue tasks and work in flight |
+| `codeplans review queue [--product] [--section] [--lens] [--type spec\|code_plan] [--limit] [--cursor]` | Your review queue, ranked: a summary by section, or one section's items |
 | `codeplans products` | Products with asset, plan and work item counts |
 | `codeplans product <slug>` | A product's assets and dependencies |
 | `codeplans plans [--product] [--status] [--type]` | Plans with progress |
@@ -89,6 +90,7 @@ command's options. Products can be given by slug, name or id.
 | `codeplans task start\|done\|reset <taskId>` | Sets a task's status |
 | `codeplans item add --product <slug> --title <t> --type <type> [--severity] [--asset <name>] [--area] [--description] [--tag]…` | Files a work item |
 | `codeplans item status <itemId> <status>` | Sets a work item's status: `open`, `planned`, `in_progress`, `resolved` or `wont_do` |
+| `codeplans review decide <reviewId> approved\|changes_requested\|commented --version <n> [--note] [--ratify --ratification-note <text>]` | Records your own decision on a review, against the version you reviewed. It is shown as recorded through an agent, with your key. `--ratify` records an approval given outside CodePlans and needs a note saying who approved, when and how |
 | `codeplans apply <manifest.json\|-> [--dry-run]` | Sets up products, assets, dependencies and responsibilities; see below |
 | `codeplans call <tool> [--arg key=value]… [--input <file.json\|->]` | Calls any MCP tool and prints its JSON result |
 

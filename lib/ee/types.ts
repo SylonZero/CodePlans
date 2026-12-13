@@ -215,6 +215,14 @@ export type ReviewGateContext = {
   /** Ids of code owners whose assets the subject touches, and of the requester/author, for smart-skip rules. */
   codeOwnerIds: string[]
   authorId: string | null
+  /**
+   * How the approvals being relied on were recorded: 'user' in the app,
+   * 'agent' through an agent on the person's API key. Empty when nothing is
+   * approved. Optional so older extensions and callers keep compiling.
+   */
+  decidedVia?: ('user' | 'agent')[]
+  /** Any approval relied on ratifies an approval given outside CodePlans. */
+  ratified?: boolean
 }
 
 export type ReviewGateResult = { allowed: boolean; reasons: string[] }

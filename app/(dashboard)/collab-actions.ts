@@ -4,8 +4,8 @@ import { revalidatePath } from 'next/cache'
 import { authAdapter } from '@/lib/auth'
 import { addComment, editComment, deleteComment, resolveComment, type commentInput } from '@/lib/db/comments'
 import { requestReview, decideReview, withdrawReview, addReviewers, removeReviewer, type reviewRequestInput } from '@/lib/db/reviews'
-import { setProductWorkflowLevel, setOrgWorkflowDefault, checkActivation } from '@/lib/db/workflow'
-import type { WorkflowLevel } from '@/lib/db/schema.sqlite'
+import { setProductWorkflowLevel, setOrgWorkflowDefault, setProductAgentDecisions, setOrgAgentDecisionsDefault, checkActivation } from '@/lib/db/workflow'
+import type { AgentDecisions, WorkflowLevel } from '@/lib/db/schema.sqlite'
 import type { z } from 'zod'
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string }
@@ -80,6 +80,14 @@ export async function setProductWorkflowAction(productId: string, level: Workflo
 
 export async function setOrgWorkflowAction(organizationId: string, level: WorkflowLevel) {
   return run('/settings', async () => setOrgWorkflowDefault(organizationId, level, await actor()))
+}
+
+export async function setProductAgentDecisionsAction(productId: string, value: AgentDecisions | null, path?: string) {
+  return run(path, async () => setProductAgentDecisions(productId, value, await actor()))
+}
+
+export async function setOrgAgentDecisionsAction(organizationId: string, value: AgentDecisions) {
+  return run('/settings', async () => setOrgAgentDecisionsDefault(organizationId, value, await actor()))
 }
 
 /** Asked before activating so the UI can confirm a guided-workflow warning or show why it is blocked. */

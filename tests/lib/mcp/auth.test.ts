@@ -8,12 +8,13 @@ afterEach(async () => { await clearTables() })
 
 describe('API keys', () => {
   it('mints a key that verifies to its user and scope', async () => {
-    const { plaintext, keyPrefix } = await createApiKey(F.alice, 'test key', 'write')
+    const { plaintext, keyPrefix, id } = await createApiKey(F.alice, 'test key', 'write')
     expect(plaintext).toMatch(/^cpk_[0-9a-f]{48}$/)
     expect(plaintext.startsWith(keyPrefix)).toBe(true)
 
     const verified = await verifyApiKey(plaintext)
-    expect(verified).toEqual({ userId: F.alice, scope: 'write' })
+    // The key's id, name and prefix travel with it so writes can record which key carried them.
+    expect(verified).toEqual({ userId: F.alice, scope: 'write', keyId: id, keyName: 'test key', keyPrefix })
   })
 
   it('rejects unknown, malformed, and revoked keys', async () => {

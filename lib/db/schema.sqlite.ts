@@ -47,6 +47,9 @@ export type ReviewState = 'open' | 'changes_requested' | 'approved' | 'withdrawn
 export type ReviewReason = 'architect' | 'code_owner' | 'eng_manager' | 'requested' | 'self'
 export type ReviewDecision = 'pending' | 'approved' | 'changes_requested' | 'commented'
 export type WorkflowLevel = 'open' | 'guided' | 'gated'
+// How a review action arrived: a person in the app, or through an agent on their API key.
+export type ReviewVia = 'user' | 'agent'
+export type AgentDecisions = 'allowed' | 'blocked'
 export type ReleaseStatus = 'planned' | 'in_progress' | 'shipped' | 'abandoned'
 
 // ---------------------------------------------------------------------------
@@ -684,11 +687,20 @@ export const reviews = sqliteTable('reviews', {
   approvedVersion: integer('approved_version'),
   requestedById: text('requested_by_id').references(() => users.id, { onDelete: 'set null' }),
   requestedByKind: text('requested_by_kind').$type<'user' | 'agent'>().notNull().default('user'),
+  // The API key that carried an agent request. The name and prefix are copied so
+  // the history stays readable after the key is revoked or deleted.
+  requestedViaKeyId: text('requested_via_key_id').references(() => apiKeys.id, { onDelete: 'set null' }),
+  requestedViaKeyName: text('requested_via_key_name'),
+  requestedViaKeyPrefix: text('requested_via_key_prefix'),
   note: text('note'),
   dueAt: text('due_at'),
   state: text('state').$type<ReviewState>().notNull().default('open'),
   requestedAt: integer('requested_at', { mode: 'timestamp_ms' }).notNull().$defaultFn(() => new Date()),
   closedAt: integer('closed_at', { mode: 'timestamp_ms' }),
+  // How a withdrawal arrived; null while open or when closed by its decisions.
+  closedVia: text('closed_via').$type<ReviewVia>(),
+  // Opened after the work had started or finished: the approval is after the fact.
+  retroactive: integer('retroactive', { mode: 'boolean' }).notNull().default(false),
 }, (t) => [
   index('reviews_subject_idx').on(t.subjectType, t.subjectId, t.requestedAt),
   index('reviews_product_state_idx').on(t.productId, t.state),
@@ -704,23 +716,54 @@ export const reviewParticipants = sqliteTable('review_participants', {
   decision: text('decision').$type<ReviewDecision>().notNull().default('pending'),
   decidedAt: integer('decided_at', { mode: 'timestamp_ms' }),
   decidedAtVersion: integer('decided_at_version'),
+  // Provenance of the current decision; earlier ones live in review_decisions.
+  decidedVia: text('decided_via').$type<ReviewVia>(),
+  decidedViaKeyId: text('decided_via_key_id').references(() => apiKeys.id, { onDelete: 'set null' }),
+  decidedViaKeyName: text('decided_via_key_name'),
+  decidedViaKeyPrefix: text('decided_via_key_prefix'),
+  addedVia: text('added_via').$type<ReviewVia>(),
+  // An approval given outside CodePlans, vouched for by an admin, architect or eng manager.
+  ratified: integer('ratified', { mode: 'boolean' }).notNull().default(false),
+  ratificationNote: text('ratification_note'),
 }, (t) => [
   uniqueIndex('review_participants_user_idx').on(t.reviewId, t.userId),
   index('review_participants_pending_idx').on(t.userId, t.decision),
 ])
 
+// Every decision as it was recorded. review_participants holds only the current
+// one, so a changed decision must not erase how the earlier one arrived.
+export const reviewDecisions = sqliteTable('review_decisions', {
+  id: text('id').primaryKey().$defaultFn(() => crypto.randomUUID()),
+  reviewId: text('review_id').notNull().references(() => reviews.id, { onDelete: 'cascade' }),
+  participantId: text('participant_id').references(() => reviewParticipants.id, { onDelete: 'set null' }),
+  userId: text('user_id').references(() => users.id, { onDelete: 'set null' }),
+  decision: text('decision').$type<ReviewDecision>().notNull(),
+  note: text('note'),
+  version: integer('version'),
+  via: text('via').$type<ReviewVia>().notNull().default('user'),
+  viaKeyId: text('via_key_id').references(() => apiKeys.id, { onDelete: 'set null' }),
+  viaKeyName: text('via_key_name'),
+  viaKeyPrefix: text('via_key_prefix'),
+  ratified: integer('ratified', { mode: 'boolean' }).notNull().default(false),
+  ratificationNote: text('ratification_note'),
+  createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull().$defaultFn(() => new Date()),
+}, (t) => [index('review_decisions_review_idx').on(t.reviewId, t.createdAt)])
+
 // First org-level configuration storage. One row per org, created on demand.
 export const orgSettings = sqliteTable('org_settings', {
   organizationId: text('organization_id').primaryKey().references(() => organizations.id, { onDelete: 'cascade' }),
   workflowDefault: text('workflow_default').$type<WorkflowLevel>().notNull().default('open'),
+  agentDecisionsDefault: text('agent_decisions_default').$type<AgentDecisions>().notNull().default('allowed'),
   updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull().$defaultFn(() => new Date()),
   updatedById: text('updated_by_id').references(() => users.id, { onDelete: 'set null' }),
 })
 
-// Per-product overrides. A null workflow level inherits the org default.
+// Per-product overrides. A null setting inherits the org default.
 export const productSettings = sqliteTable('product_settings', {
   productId: text('product_id').primaryKey().references(() => products.id, { onDelete: 'cascade' }),
   workflowLevel: text('workflow_level').$type<WorkflowLevel>(),
+  // Whether a person's review decision may be recorded through an agent; null inherits.
+  agentDecisions: text('agent_decisions').$type<AgentDecisions>(),
   updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull().$defaultFn(() => new Date()),
   updatedById: text('updated_by_id').references(() => users.id, { onDelete: 'set null' }),
 })

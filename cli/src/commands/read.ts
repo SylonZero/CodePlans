@@ -64,6 +64,58 @@ export const me: Command = {
   },
 }
 
+type QueueRow = { key: string; subjectType: string; subjectId: string; title: string; product: string; section: string; verb: string; why: string[]; effort: string; version: number; reviewId: string | null; bundleId: string | null; canDecide: boolean; note?: string }
+type QueueSummary = { total: number; sections: { section: string; label: string; count: number }[]; next: QueueRow[]; suggestedPass: { section: string; count: number }[] }
+type QueuePage = { items: QueueRow[]; total: number; nextCursor: string | null }
+
+const REVIEW_SECTIONS = ['blocking', 'look_again', 'catch_up', 'requested', 'unrequested', 'optional'] as const
+const LENSES = ['developer', 'code_owner', 'architect', 'eng_manager'] as const
+
+export const reviewQueue: Command = {
+  name: 'review queue',
+  summary: 'Your review queue, ranked: a summary by section, or one section with --section',
+  usage: 'codeplans review queue [--product <slug>] [--section blocking|look_again|catch_up|requested|unrequested|optional] [--lens <lens>] [--type spec|code_plan] [--limit <n>] [--cursor <c>]',
+  details: 'The review side of `codeplans me`, across specs and code plans. Record a decision with: codeplans review decide',
+  options: { product: { type: 'string' }, section: { type: 'string' }, lens: { type: 'string' }, type: { type: 'string' }, limit: { type: 'string' }, cursor: { type: 'string' } },
+  async run(ctx, _args, values) {
+    const client = ctx.client()
+    const productId = str(values.product) ? (await resolveProduct(client, str(values.product)!)).id : undefined
+    const limit = str(values.limit) ? Number(str(values.limit)) : undefined
+    if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= 25)) throw new CliError('--limit must be a whole number from 1 to 25', EXIT.usage)
+    const args = {
+      ...(productId ? { productId } : {}),
+      ...(str(values.section) ? { section: oneOf(str(values.section), REVIEW_SECTIONS, 'section') } : {}),
+      ...(str(values.lens) ? { lens: oneOf(str(values.lens), LENSES, 'lens') } : {}),
+      ...(str(values.type) ? { subjectType: oneOf(str(values.type), ['spec', 'code_plan'] as const, 'type') } : {}),
+      ...(limit ? { limit } : {}), ...(str(values.cursor) ? { cursor: str(values.cursor) } : {}),
+    }
+    const result = await client.call<QueueSummary | QueuePage>('get_review_queue', args)
+    if (ctx.out.json) return printJson(ctx.out, result)
+    const { out } = ctx
+    const rows = (items: QueueRow[]) => {
+      for (const line of table(items.map((q) => [
+        `  ${paint(out, q.section === 'blocking' ? 'red' : 'cyan', q.verb)}`,
+        truncate(q.title, 56),
+        `v${q.version}`,
+        paint(out, 'dim', [q.why[0], q.effort, q.product].filter(Boolean).join(' · ')),
+        paint(out, 'dim', q.reviewId ?? `${q.subjectType} ${q.subjectId}`),
+      ]))) out.print(line)
+    }
+    if ('items' in result) {
+      if (!result.items.length) return out.print(paint(out, 'dim', 'Nothing here.'))
+      rows(result.items)
+      if (result.nextCursor) out.print(paint(out, 'dim', `  More: --cursor ${result.nextCursor}`))
+      return
+    }
+    out.print(paint(out, 'bold', `Review queue (${result.total})`))
+    if (!result.total) return out.print(paint(out, 'dim', '  Nothing to review.'))
+    for (const line of table(result.sections.filter((s) => s.count).map((s) => [`  ${s.label}`, String(s.count), paint(out, 'dim', `--section ${s.section}`)]))) out.print(line)
+    out.print()
+    out.print(paint(out, 'bold', 'Next up'))
+    rows(result.next)
+  },
+}
+
 export const products: Command = {
   name: 'products',
   summary: 'List the products you can see',

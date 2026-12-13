@@ -19,6 +19,7 @@ export const {
   commentMentions,
   reviews,
   reviewParticipants,
+  reviewDecisions,
   orgSettings,
   productSettings,
   notifications,

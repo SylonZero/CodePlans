@@ -57,10 +57,16 @@ export async function revokeAllApiKeysForUser(userId: string): Promise<number> {
   return rows.length
 }
 
-/** Resolve a bearer key to its acting user, or null. Bumps lastUsedAt. */
+export type VerifiedApiKey = { userId: string; scope: ApiKeyScope; keyId: string; keyName: string; keyPrefix: string }
+
+/**
+ * Resolve a bearer key to its acting user, or null. Bumps lastUsedAt. The
+ * key's id, name and prefix come along so writes can record which key
+ * carried them (never the key itself).
+ */
 export async function verifyApiKey(
   plaintext: string | null | undefined,
-): Promise<{ userId: string; scope: ApiKeyScope } | null> {
+): Promise<VerifiedApiKey | null> {
   if (!plaintext?.startsWith('cpk_')) return null
   const row = await db.query.apiKeys.findFirst({
     where: and(eq(apiKeys.keyHash, hashKey(plaintext)), isNull(apiKeys.revokedAt)),
@@ -71,5 +77,5 @@ export async function verifyApiKey(
     .set({ lastUsedAt: new Date() })
     .where(eq(apiKeys.id, row.id))
     .then(undefined, () => {})
-  return { userId: row.userId, scope: row.scope as ApiKeyScope }
+  return { userId: row.userId, scope: row.scope as ApiKeyScope, keyId: row.id, keyName: row.name, keyPrefix: row.keyPrefix }
 }

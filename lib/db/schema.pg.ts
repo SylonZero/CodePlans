@@ -14,7 +14,7 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
-import type { CommentSubjectType, CommentKind, CommentAnchor, ReviewSubjectType, ReviewState, ReviewReason, ReviewDecision, WorkflowLevel, NotificationChannelKind, NotificationChannelStatus, NotificationDeliveryStatus, NotificationMuteSubject } from './schema.sqlite'
+import type { CommentSubjectType, CommentKind, CommentAnchor, ReviewSubjectType, ReviewState, ReviewReason, ReviewDecision, ReviewVia, AgentDecisions, WorkflowLevel, NotificationChannelKind, NotificationChannelStatus, NotificationDeliveryStatus, NotificationMuteSubject } from './schema.sqlite'
 
 // ---------------------------------------------------------------------------
 // Enums
@@ -683,11 +683,20 @@ export const reviews = pgTable('reviews', {
   approvedVersion: integer('approved_version'),
   requestedById: uuid('requested_by_id').references(() => users.id, { onDelete: 'set null' }),
   requestedByKind: text('requested_by_kind').$type<'user' | 'agent'>().notNull().default('user'),
+  // The API key that carried an agent request. The name and prefix are copied so
+  // the history stays readable after the key is revoked or deleted.
+  requestedViaKeyId: uuid('requested_via_key_id').references(() => apiKeys.id, { onDelete: 'set null' }),
+  requestedViaKeyName: text('requested_via_key_name'),
+  requestedViaKeyPrefix: text('requested_via_key_prefix'),
   note: text('note'),
   dueAt: text('due_at'),
   state: text('state').$type<ReviewState>().notNull().default('open'),
   requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
   closedAt: timestamp('closed_at', { withTimezone: true }),
+  // How a withdrawal arrived; null while open or when closed by its decisions.
+  closedVia: text('closed_via').$type<ReviewVia>(),
+  // Opened after the work had started or finished: the approval is after the fact.
+  retroactive: boolean('retroactive').notNull().default(false),
 }, (t) => [
   index('reviews_subject_idx').on(t.subjectType, t.subjectId, t.requestedAt),
   index('reviews_product_state_idx').on(t.productId, t.state),
@@ -703,23 +712,54 @@ export const reviewParticipants = pgTable('review_participants', {
   decision: text('decision').$type<ReviewDecision>().notNull().default('pending'),
   decidedAt: timestamp('decided_at', { withTimezone: true }),
   decidedAtVersion: integer('decided_at_version'),
+  // Provenance of the current decision; earlier ones live in review_decisions.
+  decidedVia: text('decided_via').$type<ReviewVia>(),
+  decidedViaKeyId: uuid('decided_via_key_id').references(() => apiKeys.id, { onDelete: 'set null' }),
+  decidedViaKeyName: text('decided_via_key_name'),
+  decidedViaKeyPrefix: text('decided_via_key_prefix'),
+  addedVia: text('added_via').$type<ReviewVia>(),
+  // An approval given outside CodePlans, vouched for by an admin, architect or eng manager.
+  ratified: boolean('ratified').notNull().default(false),
+  ratificationNote: text('ratification_note'),
 }, (t) => [
   uniqueIndex('review_participants_user_idx').on(t.reviewId, t.userId),
   index('review_participants_pending_idx').on(t.userId, t.decision),
 ])
 
+// Every decision as it was recorded. review_participants holds only the current
+// one, so a changed decision must not erase how the earlier one arrived.
+export const reviewDecisions = pgTable('review_decisions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  reviewId: uuid('review_id').notNull().references(() => reviews.id, { onDelete: 'cascade' }),
+  participantId: uuid('participant_id').references(() => reviewParticipants.id, { onDelete: 'set null' }),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+  decision: text('decision').$type<ReviewDecision>().notNull(),
+  note: text('note'),
+  version: integer('version'),
+  via: text('via').$type<ReviewVia>().notNull().default('user'),
+  viaKeyId: uuid('via_key_id').references(() => apiKeys.id, { onDelete: 'set null' }),
+  viaKeyName: text('via_key_name'),
+  viaKeyPrefix: text('via_key_prefix'),
+  ratified: boolean('ratified').notNull().default(false),
+  ratificationNote: text('ratification_note'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index('review_decisions_review_idx').on(t.reviewId, t.createdAt)])
+
 // First org-level configuration storage. One row per org, created on demand.
 export const orgSettings = pgTable('org_settings', {
   organizationId: uuid('organization_id').primaryKey().references(() => organizations.id, { onDelete: 'cascade' }),
   workflowDefault: text('workflow_default').$type<WorkflowLevel>().notNull().default('open'),
+  agentDecisionsDefault: text('agent_decisions_default').$type<AgentDecisions>().notNull().default('allowed'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   updatedById: uuid('updated_by_id').references(() => users.id, { onDelete: 'set null' }),
 })
 
-// Per-product overrides. A null workflow level inherits the org default.
+// Per-product overrides. A null setting inherits the org default.
 export const productSettings = pgTable('product_settings', {
   productId: uuid('product_id').primaryKey().references(() => products.id, { onDelete: 'cascade' }),
   workflowLevel: text('workflow_level').$type<WorkflowLevel>(),
+  // Whether a person's review decision may be recorded through an agent; null inherits.
+  agentDecisions: text('agent_decisions').$type<AgentDecisions>(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   updatedById: uuid('updated_by_id').references(() => users.id, { onDelete: 'set null' }),
 })

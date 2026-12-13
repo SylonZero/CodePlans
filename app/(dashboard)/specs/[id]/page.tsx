@@ -6,7 +6,7 @@ import { canWriteProduct } from '@/lib/db/authz'
 import { SpecEditor } from '@/components/native-specs'
 import { SpecActionBar, type SpecActionState } from '@/components/spec-actions'
 import { SpecHistory, SpecDiff } from '@/components/spec-history'
-import { ReviewPanel } from '@/components/review-panel'
+import { ReviewPanel, ReviewStatusBadge } from '@/components/review-panel'
 import { AnchorProvider, SelectableArticle, AnchoredCommentsPanel } from '@/components/anchored-discussion'
 import { getReviewSummary } from '@/lib/db/reviews'
 import { listComments, getProductAudience } from '@/lib/db/comments'
@@ -56,7 +56,7 @@ export default async function SpecPage({ params, searchParams }: {
       changesRequested: open.state === 'changes_requested',
       changesRequestedBy: open.participants.filter((p) => p.decision === 'changes_requested' && !p.outdated).map((p) => p.name),
     } : null,
-    activation: activation ? { allowed: activation.allowed, warning: activation.warning, reasons: activation.reasons, blockedByWorkflow: activation.blockedByWorkflow, level: activation.level } : null,
+    activation: activation ? { allowed: activation.allowed, warning: activation.warning, reasons: activation.reasons, blockedByWorkflow: activation.blockedByWorkflow, level: activation.level, approvalNote: activation.approvalNote } : null,
     needs: approvalNeeds(review),
   }
 
@@ -72,7 +72,10 @@ export default async function SpecPage({ params, searchParams }: {
     <div>
       <Link href="/specs" className="text-sm text-muted-foreground hover:underline">← Specs</Link>
       <h1 className="mt-1 text-2xl font-bold">{viewing?.title ?? spec.title}</h1>
-      <p className="text-sm text-muted-foreground">{spec.specType}{spec.area ? ` · ${spec.area}` : ''} · v{spec.version} · authored by {spec.authorType}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-sm text-muted-foreground">{spec.specType}{spec.area ? ` · ${spec.area}` : ''} · v{spec.version} · authored by {spec.authorType}</p>
+        {spec.status !== 'superseded' && <a href="#review" className="contents"><ReviewStatusBadge summary={review} /></a>}
+      </div>
     </div>
     {!viewing && !showDiff && <SpecActionBar state={actionState} />}
     {viewing && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm">

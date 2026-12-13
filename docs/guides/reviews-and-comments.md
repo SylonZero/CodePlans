@@ -45,7 +45,9 @@ plan's `revision`). Reviewers approve, request changes (with a note) or comment.
   or description change.
 - Requesting a review moves a draft spec to *in review*; withdrawing returns it
   to draft. Superseding a spec closes its open review.
-- Agents can comment and request reviews but cannot record a decision.
+- An agent never decides on its own judgement. It can record a decision only
+  for the person who owns its API key, when that person has stated it (see
+  [Decisions recorded through an agent](#decisions-recorded-through-an-agent)).
 - Any reviewer's change request shows up in the author's and requester's My
   Work as **Address feedback**, including an optional reviewer's, which doesn't
   change the review's state.
@@ -101,9 +103,52 @@ shows the same notice as a warning, with **Activate anyway**.
   engineering manager can switch the product to Guided, which is recorded in
   its activity.
 
-Extensions can add rules of their own through the `reviewGate` hook, or
+Extensions can add rules of their own through the `reviewGate` hook (it is
+told which approvals were recorded through an agent or ratified), or
 limit which levels are offered (see
 [Enterprise extension points](enterprise-extensions.md)).
+
+## Decisions recorded through an agent
+
+A person can tell their agent to record their own review decisions over MCP,
+with their own API key. The decision is theirs, and it is attributed to them;
+the agent only records what they stated.
+
+- **Same rules as the app.** The key's owner must be a reviewer on the review
+  with editor or admin role, the key must have write scope, and every call
+  names the version the person reviewed. If the content changed since, the
+  call is refused and nothing is recorded.
+- **Always visible.** Requests, decisions, reviewer changes and withdrawals
+  that came through an agent are stored with the channel and the key's name
+  and prefix (never the key). The review panel shows a **via agent** badge,
+  with the key and time on hover; approved chips in spec lists and headers
+  show a small agent glyph; the activity feed and notifications say "via
+  agent (key: …)". Revoking or deleting the key doesn't change what is shown.
+- **History.** Every decision is kept. If the person later re-decides in the
+  app, that is a new decision and the agent-recorded one stays in the
+  history.
+- **One approval doesn't bypass the others.** Approving a spec with no open
+  review opens one with the person as a required reviewer; in Guided and
+  Gated products the suggested reviewers join it, and the spec isn't
+  activated until they have approved too.
+- **Turning it off.** Each product has a **Decisions through agents** setting
+  next to its workflow level (Allowed or Blocked, defaulting to the
+  workspace's setting in **Settings → Workspace**). When blocked, agents can
+  still read the queue, request reviews and comment, but recording a
+  decision is refused and the queue says why.
+
+### Ratifying an approval given elsewhere
+
+Work sometimes goes ahead on an approval given in a meeting or a chat.
+Ratifying records that approval: an approval with a mandatory **ratification
+note** saying who approved, when, and through what channel (for example
+"Approved verbally by Priya at the 3 Nov architecture sync; build started 5
+Nov"). It is separate from the optional note any reviewer can leave.
+
+Org owners and admins, and the product's architects and engineering managers,
+can ratify, in the app or through an agent. A ratified approval counts like
+any other. It shows as **Ratified** with its note, and a review opened after
+the work had started, or on a completed plan, is marked **Retroactive**.
 
 ## Comments
 
@@ -124,6 +169,34 @@ post. Raw HTML is never rendered, and `@` mentions are still highlighted.
 | Tool | Purpose |
 |---|---|
 | `list_comments`, `add_comment`, `resolve_comment` | Read and take part in discussions |
-| `request_review`, `list_reviews`, `get_review` | Open reviews and follow their state |
+| `get_review_queue` | The review side of My Work, ranked: a summary first, then a few items at a time |
+| `list_specs` | `needsApproval`, `reviewState` and `deliveryState` filters, with review and delivery state per spec |
+| `request_review`, `list_reviews`, `get_review` | Open reviews and follow their state, provenance and decision history |
+| `decide_review` | Record the key owner's own decision on a review, against the version they read |
+| `approve_spec` | Approve one or many specs in one call, optionally activating them |
+| `add_reviewers`, `remove_reviewer`, `withdraw_review` | Manage a review, with the same permissions as the app |
 
-There is deliberately no tool to approve a review.
+### Review sweep
+
+1. `get_review_queue` with no arguments: sections with counts, the next 5
+   items and a suggested pass. Sections, first match wins: **blocking** (your
+   required decision is the last thing holding up a gated activation or task
+   start, or the review is overdue), **look again** (the content changed
+   since you decided), **catch up** (work in flight or delivered with no
+   approval), **requested**, **unrequested** (nothing requested yet, under
+   your responsibility) and **optional**. Specs and plans are ranked
+   together, and every row says why it is where it is. A plan and the specs
+   it creates or revises arrive together, specs first.
+2. For the next few items, the agent reads the subject (and the pinned
+   version when `versionsBehind` is set), summarises what it commits to and
+   what was delivered, and says why it is ranked there.
+3. The person states a decision for each; the agent records exactly those
+   with `approve_spec` or `decide_review`, asking for a ratification note
+   where approval was given elsewhere.
+4. Repeat until the person stops, then report what was recorded, what still
+   waits on other reviewers, and what failed.
+
+The agent must never record a decision the person has not stated for that
+item. The queue holds the same review items as the My Work page, with the
+same keys, so an item dealt with in one leaves the other. A read-only key can
+use the queue but cannot decide.

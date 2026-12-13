@@ -7,7 +7,7 @@ import { getOrganization } from '@/lib/db/queries'
 import { SettingsClient } from './settings-client'
 import { listApiKeys } from '@/lib/mcp/auth'
 import { isOrgAdmin } from '@/lib/db/authz'
-import { getOrgWorkflowDefault, availableWorkflowLevels } from '@/lib/db/workflow'
+import { getOrgWorkflowDefault, getOrgAgentDecisionsDefault, availableWorkflowLevels } from '@/lib/db/workflow'
 import { WorkflowPanel } from './workflow-panel'
 import { getEffectiveRules, getEmailPreferences, listMutes, resolveChannel } from '@/lib/db/notification-settings'
 import { NOTIFICATION_CATALOG } from '@/lib/notification-catalog'
@@ -45,6 +45,7 @@ export default async function SettingsPage({ searchParams }: Props) {
   const apiKeys = await listApiKeys(authUser.id)
   const orgAdmin = profile.organizationId ? await isOrgAdmin(profile.organizationId, authUser.id) : false
   const workflowDefault = orgAdmin ? await getOrgWorkflowDefault(profile.organizationId) : null
+  const agentDecisionsDefault = orgAdmin ? await getOrgAgentDecisionsDefault(profile.organizationId) : 'allowed'
 
   // Personal email switches, shown against what the workspace actually emails.
   const rule = await getEffectiveRules(profile.organizationId)
@@ -75,7 +76,7 @@ export default async function SettingsPage({ searchParams }: Props) {
           ))}
         </CardContent>
       </Card>
-      {workflowDefault && <WorkflowPanel organizationId={profile.organizationId} level={workflowDefault} available={availableWorkflowLevels()} />}
+      {workflowDefault && <WorkflowPanel organizationId={profile.organizationId} level={workflowDefault} available={availableWorkflowLevels()} agentDecisions={agentDecisionsDefault} />}
       <Card className="bg-card border-border">
         <CardHeader>
           <CardTitle>Workspace notifications</CardTitle>

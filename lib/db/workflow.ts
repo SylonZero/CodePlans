@@ -3,10 +3,10 @@ import { db } from './index'
 import { assetOwners, codePlanAssets, codePlans, orgSettings, productSettings, products, specLinks, specs } from './schema'
 import { ForbiddenError, isOrgAdmin } from './authz'
 import { logAudit } from './audit'
-import { isApprovedNow } from './review-state'
+import { approvalProvenance, isApprovedNow } from './review-state'
 import { getEnterpriseHooks } from '@/lib/ee/registry'
 import type { ArtifactActor } from './attribution'
-import type { WorkflowLevel } from './schema.sqlite'
+import type { AgentDecisions, WorkflowLevel } from './schema.sqlite'
 
 /**
  * Review workflow levels:
@@ -39,6 +39,34 @@ export async function getWorkflowLevel(productId: string): Promise<{ level: Work
   if (own?.workflowLevel) return { level: own.workflowLevel as WorkflowLevel, inherited: false }
   return { level: await getOrgWorkflowDefault(product?.organizationId ?? null), inherited: true }
 }
+
+/**
+ * Whether a person's review decision may be recorded through an agent on
+ * their API key. Allowed unless the product (or, when it doesn't say, its
+ * org) blocks it. Inherits the same way as the workflow level.
+ */
+export const AGENT_DECISIONS = ['allowed', 'blocked'] as const satisfies readonly AgentDecisions[]
+
+export function isAgentDecisions(value: unknown): value is AgentDecisions {
+  return typeof value === 'string' && (AGENT_DECISIONS as readonly string[]).includes(value)
+}
+
+export async function getOrgAgentDecisionsDefault(organizationId: string | null): Promise<AgentDecisions> {
+  if (!organizationId) return 'allowed'
+  const row = await db.query.orgSettings.findFirst({ where: eq(orgSettings.organizationId, organizationId) })
+  return (row?.agentDecisionsDefault as AgentDecisions | undefined) ?? 'allowed'
+}
+
+export async function getAgentDecisions(productId: string): Promise<{ value: AgentDecisions; inherited: boolean }> {
+  const [product, own] = await Promise.all([
+    db.query.products.findFirst({ where: eq(products.id, productId) }),
+    db.query.productSettings.findFirst({ where: eq(productSettings.productId, productId) }),
+  ])
+  if (own?.agentDecisions) return { value: own.agentDecisions as AgentDecisions, inherited: false }
+  return { value: await getOrgAgentDecisionsDefault(product?.organizationId ?? null), inherited: true }
+}
+
+export const AGENT_DECISIONS_BLOCKED = 'This product blocks recording review decisions through an agent. Decide in the CodePlans app, or ask an org admin or the product\'s engineering manager to allow agent decisions.'
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -79,6 +107,28 @@ export async function setProductWorkflowLevel(productId: string, level: Workflow
   return getWorkflowLevel(productId)
 }
 
+/** Org owners/admins set whether agent-recorded decisions are allowed by default. */
+export async function setOrgAgentDecisionsDefault(organizationId: string, value: AgentDecisions, actor: ArtifactActor) {
+  if (!isAgentDecisions(value)) throw new Error('Unknown agent decisions setting')
+  if (!(await isOrgAdmin(organizationId, actor.id))) throw new ForbiddenError('Only an org owner or admin can change whether agents may record review decisions.')
+  await db.insert(orgSettings).values({ organizationId, agentDecisionsDefault: value, updatedById: actor.id, updatedAt: new Date() })
+    .onConflictDoUpdate({ target: orgSettings.organizationId, set: { agentDecisionsDefault: value, updatedById: actor.id, updatedAt: new Date() } })
+  return { organizationId, agentDecisionsDefault: value }
+}
+
+/** The same people who set the workflow level set a product's agent decisions; null inherits. */
+export async function setProductAgentDecisions(productId: string, value: AgentDecisions | null, actor: ArtifactActor) {
+  if (value !== null && !isAgentDecisions(value)) throw new Error('Unknown agent decisions setting')
+  const { canManageResponsibilities } = await import('./responsibilities')
+  if (!(await canManageResponsibilities(actor.id, productId))) {
+    throw new ForbiddenError('Only an org owner/admin or this product\'s engineering manager can change whether agents may record review decisions.')
+  }
+  await db.insert(productSettings).values({ productId, agentDecisions: value, updatedById: actor.id, updatedAt: new Date() })
+    .onConflictDoUpdate({ target: productSettings.productId, set: { agentDecisions: value, updatedById: actor.id, updatedAt: new Date() } })
+  await logAudit({ entityType: 'product', entityId: productId, event: 'agent_decisions_changed', actor, productId, payload: { agentDecisions: value } })
+  return getAgentDecisions(productId)
+}
+
 // ---------------------------------------------------------------------------
 // Activation checks
 // ---------------------------------------------------------------------------
@@ -93,6 +143,8 @@ export type ActivationCheck = {
   warning: string | null
   level: WorkflowLevel
   approved: boolean
+  /** Shown before activating in a guided or gated product when the covering approval was agent-recorded or ratified. */
+  approvalNote: string | null
 }
 
 async function codeOwnersFor(subjectType: 'spec' | 'code_plan', subjectId: string) {
@@ -131,16 +183,19 @@ export async function checkActivation(input: {
   const subject = input.subjectType === 'spec'
     ? await db.query.specs.findFirst({ where: eq(specs.id, input.subjectId) }).then((s) => s && { productId: s.productId, authorId: s.createdById, noun: 'spec' })
     : await db.query.codePlans.findFirst({ where: eq(codePlans.id, input.subjectId) }).then((p) => p && { productId: p.productId, authorId: p.creatorId, noun: 'plan' })
-  if (!subject) return { allowed: true, reasons: [], blockedByWorkflow: false, warning: null, level: 'open', approved: false }
-  const [{ level }, approvedNow, codeOwnerIds] = await Promise.all([
+  if (!subject) return { allowed: true, reasons: [], blockedByWorkflow: false, warning: null, level: 'open', approved: false, approvalNote: null }
+  const [{ level }, approvedNow, codeOwnerIds, provenance] = await Promise.all([
     getWorkflowLevel(subject.productId),
     isApprovedNow(input.subjectType, input.subjectId),
     codeOwnersFor(input.subjectType, input.subjectId),
+    approvalProvenance(input.subjectType, input.subjectId),
   ])
   const approved = approvedNow && !input.changesContent
+  const relied = approved ? provenance : null
   const gate = await getEnterpriseHooks().reviewGate({
     productId: subject.productId, subjectType: input.subjectType, subjectId: input.subjectId, transition: input.transition, taskId: input.taskId,
     actorId: input.actor.id, actorKind: input.actor.kind ?? 'user', workflowLevel: level, approved, codeOwnerIds, authorId: subject.authorId,
+    decidedVia: relied ? [...new Set(relied.approvals.map((a) => a.decidedVia))] : [], ratified: relied?.ratified ?? false,
   })
   const reasons: string[] = []
   const blockedByWorkflow = level === 'gated' && !approved
@@ -154,7 +209,10 @@ export async function checkActivation(input: {
   const warning = allowed && level !== 'open' && !approved && input.transition === 'activate'
     ? `This ${subject.noun} has no approval covering its current version. The product uses a ${level} review workflow.`
     : null
-  return { allowed, reasons, blockedByWorkflow, warning, level, approved }
+  const approvalNote = allowed && level !== 'open' && relied && (relied.agentRecorded || relied.ratified) && input.transition === 'activate'
+    ? `The approval covering this ${subject.noun} was ${[relied.agentRecorded && 'recorded through an agent', relied.ratified && 'ratified (given outside CodePlans)'].filter(Boolean).join(' and ')}.`
+    : null
+  return { allowed, reasons, blockedByWorkflow, warning, level, approved, approvalNote }
 }
 
 /** Throws with the extension's reasons when a transition is blocked. */

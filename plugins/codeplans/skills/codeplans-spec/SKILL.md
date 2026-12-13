@@ -1,6 +1,6 @@
 ---
 name: codeplans-spec
-description: Read, create, revise or supersede a CodePlans spec and connect it to the assets, work items and plans it governs. Use when implementing against a spec, writing a new spec, or when the code has diverged from a spec and the spec needs updating.
+description: Read, create, revise, supersede or approve a CodePlans spec and connect it to the assets, work items and plans it governs. Use when implementing against a spec, writing a new spec, recording the user's approval of specs, or when the code has diverged from a spec and the spec needs updating.
 ---
 
 # Work with CodePlans specs
@@ -50,5 +50,22 @@ body; a git URL is only provenance.
 - If the change comes with finished work on an asset, prefer
   `record_design_note` with `revisesSpecId` and `revisedSpecBody` (see
   `/codeplans-close-plan`) so the note and the revision are linked.
+
+## Reviewing and approving specs
+
+- To approve, the user states it per spec and you record it with
+  `approve_spec`, passing the version they read as `expectedVersion`. With
+  `activate: true` an approved spec is activated through the normal checks;
+  one still waiting on other required reviewers stays as it is and is
+  reported in `stillWaitingOn`. Work that went ahead on an approval given
+  elsewhere is ratified: `ratified: true` plus a `ratificationNote` saying
+  who approved, when and through what channel.
+- Other decisions on an open review: `decide_review`. Reviewers:
+  `add_reviewers`, `remove_reviewer`, `withdraw_review`.
+- `list_specs` with `needsApproval: true`, `reviewState` or `deliveryState`
+  finds specs to look at; for a ranked worklist use `get_review_queue` and
+  follow the review sweep in `/codeplans-my-work`.
+- Never record a decision the user has not stated for that spec. Every
+  decision you record is shown as recorded through an agent, with their key.
 
 Never write `specUrl` on a plan or work item; it is deprecated.
