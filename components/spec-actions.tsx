@@ -21,7 +21,7 @@ export type SpecActionState = {
   /** The open review, if any: how many reviewers still need to (re)decide. */
   openReview: { waiting: number; total: number; changesRequested: boolean; changesRequestedBy: string[] } | null
   /** From checkActivation, for editors of a spec that isn't active. */
-  activation: { allowed: boolean; warning: string | null; reasons: string[]; blockedByWorkflow: boolean; level: string } | null
+  activation: { allowed: boolean; warning: string | null; reasons: string[]; blockedByWorkflow: boolean; level: string; approvalNote?: string | null } | null
   /** What an approval still needs, for the activation notice. */
   needs: ApprovalNeeds
 }
@@ -130,6 +130,7 @@ export function SpecActionBar({ state }: { state: SpecActionState }) {
         <ActivationNotice tone="warning" needs={s.needs} pending={pending} onActivateAnyway={() => move('active')}
           title={`Activate without an approval? The product uses a ${s.activation?.level ?? 'guided'} review workflow.`} />
       )}
+      {canActivate && !blocked && s.activation?.approvalNote && <p className="text-sm text-muted-foreground">{s.activation.approvalNote}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {s.canEdit && s.status !== 'superseded' && <p className="text-xs text-muted-foreground">Changing the status doesn’t create a new version; only revising the title or text does.</p>}
     </section>

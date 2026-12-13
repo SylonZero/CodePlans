@@ -8,7 +8,7 @@ import { specAssetAnchors } from './specs'
 import { getProductAudience } from './comments'
 import { AGENT_DECISIONS_BLOCKED, getAgentDecisions, getWorkflowLevel } from './workflow'
 import { completeForSubject } from './notifications'
-import { OPEN_STATES, approvalProvenance, decisionIsCurrent, isApprovedNow, lastApprovedVersion, recomputeReview, specDeliveries, subjectVersion, type SubjectVersion } from './review-state'
+import { OPEN_STATES, approvalProvenance, decisionIsCurrent, isApprovedNow, lastApprovedVersion, recomputeReview, specDeliveries, subjectReviewInfo, subjectVersion, type SubjectVersion } from './review-state'
 import { viaPayload, type ArtifactActor } from './attribution'
 import type { AgentDecisions, ReviewDecision, ReviewReason, ReviewState, ReviewSubjectType, ReviewVia, WorkflowLevel } from './schema.sqlite'
 
@@ -679,4 +679,16 @@ export async function openReviewStates(subjectType: ReviewSubjectType, subjectId
   const rows = await db.select({ subjectId: reviews.subjectId, state: reviews.state }).from(reviews)
     .where(and(eq(reviews.subjectType, subjectType), inArray(reviews.subjectId, subjectIds), inArray(reviews.state, OPEN_STATES)))
   return new Map(rows.map((r) => [r.subjectId, r.state as ReviewState]))
+}
+
+/** Approved chips for list rows: subjects an approval covers, and how that approval was recorded. */
+export async function approvalChips(subjectType: ReviewSubjectType, subjects: { id: string; version: number }[]) {
+  const info = await subjectReviewInfo(subjectType, subjects)
+  const out = new Map<string, NonNullable<ReviewSummary['approval']>>()
+  for (const s of subjects) {
+    if (!info.get(s.id)?.approvedNow) continue
+    const p = await approvalProvenance(subjectType, s.id)
+    if (p) out.set(s.id, { agentRecorded: p.agentRecorded, ratified: p.ratified, retroactive: p.retroactive, detail: approvalDetail(p) })
+  }
+  return out
 }

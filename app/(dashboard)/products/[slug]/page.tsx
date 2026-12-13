@@ -20,7 +20,7 @@ import { ArchivedProductBanner } from './archived-product-banner'
 import { PlanCreatePanel } from '../../plans/plan-create-panel'
 import { PeopleSection } from './people-section'
 import { WorkflowCard } from './workflow-card'
-import { getWorkflowLevel, getOrgWorkflowDefault, availableWorkflowLevels } from '@/lib/db/workflow'
+import { getWorkflowLevel, getOrgWorkflowDefault, availableWorkflowLevels, getAgentDecisions, getOrgAgentDecisionsDefault } from '@/lib/db/workflow'
 import { getProductPeople, canManageResponsibilities } from '@/lib/db/responsibilities'
 import { getProductAccessSettings, canManageProductAccess } from '@/lib/db/product-access'
 import { ProductAccessSection } from './product-access-section'
@@ -47,13 +47,15 @@ export default async function ProductDetailPage({ params }: { params: Promise<{ 
   const memberList = productOrgId
     ? teamMembers.map((m) => ({ id: m.userId, name: m.user.name }))
     : creator ? [{ id: creator.id, name: creator.name }] : []
-  const [people, canManagePeople, workflow, orgDefault, accessSettings, canManageAccess] = await Promise.all([
+  const [people, canManagePeople, workflow, orgDefault, accessSettings, canManageAccess, agentDecisions, orgAgentDecisions] = await Promise.all([
     getProductPeople(product.id, user.id),
     canManageResponsibilities(user.id, product.id),
     getWorkflowLevel(product.id),
     getOrgWorkflowDefault(productOrgId),
     productOrgId ? getProductAccessSettings(product.id, user.id) : Promise.resolve(null),
     canManageProductAccess(user.id, product.id),
+    getAgentDecisions(product.id),
+    getOrgAgentDecisionsDefault(productOrgId),
   ])
 
   return (
@@ -130,7 +132,7 @@ export default async function ProductDetailPage({ params }: { params: Promise<{ 
             />
           )}
           <WorkflowCard productId={product.id} productSlug={slug} level={workflow.level} inherited={workflow.inherited} orgDefault={orgDefault}
-            available={availableWorkflowLevels()} canManage={canManagePeople && !product.archivedAt} />
+            available={availableWorkflowLevels()} canManage={canManagePeople && !product.archivedAt} agentDecisions={agentDecisions} orgAgentDecisions={orgAgentDecisions} />
           <PeopleSection
             productId={product.id}
             productSlug={slug}

@@ -9,7 +9,8 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { FileText, Search } from 'lucide-react'
 import { cn, formatDateShort } from '@/lib/utils'
-import { REVIEW_STATE_LABELS, REVIEW_STATE_STYLES } from '@/components/review-panel'
+import { ApprovedChip, REVIEW_STATE_LABELS, REVIEW_STATE_STYLES } from '@/components/review-panel'
+import type { ReviewSummary } from '@/lib/db/reviews'
 import type { ReviewState } from '@/lib/db/schema.sqlite'
 
 export type SpecListRow = {
@@ -26,6 +27,8 @@ export type SpecListRow = {
   linkCount: number
   reviewState: ReviewState | null
   openThreads: number
+  /** Set when an approval covers the current version (no open review). */
+  approval: ReviewSummary['approval']
 }
 
 export const specStatusStyles: Record<string, string> = {
@@ -114,6 +117,7 @@ export function SpecsClient({ specs, showProduct }: { specs: SpecListRow[]; show
                   <div className="flex shrink-0 items-center gap-2">
                     {s.openThreads > 0 && <span className="text-xs text-muted-foreground" title="Open comment threads">{s.openThreads} open {s.openThreads === 1 ? 'thread' : 'threads'}</span>}
                     {s.reviewState && <Badge variant="secondary" className={REVIEW_STATE_STYLES[s.reviewState]}>{REVIEW_STATE_LABELS[s.reviewState]}</Badge>}
+                    {!s.reviewState && s.approval && <ApprovedChip approval={s.approval} />}
                     {s.sourceType === 'git_import' && <Badge variant="outline" className="text-muted-foreground" title="Imported from a git repository">Imported</Badge>}
                     <span className="font-mono text-xs text-muted-foreground">v{s.version}</span>
                     {!(s.status === 'in_review' && s.reviewState) && <Badge variant="secondary" className={cn(specStatusStyles[s.status])}>{s.status.replace('_', ' ')}</Badge>}
