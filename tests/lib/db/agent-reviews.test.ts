@@ -220,6 +220,15 @@ describe('approve_spec', () => {
     expect((await checkActivation({ subjectType: 'spec', subjectId: spec.id, transition: 'activate', actor: { id: ERIN } })).allowed).toBe(false)
   })
 
+  it('lets someone approve a draft their agent wrote, until they edit it in person', async () => {
+    const draft = await createSpec({ productId: F.productShared, title: 'Agent draft', body: 'Body.', specType: 'feature', area: 'ui' }, F.alice, 'agent')
+    const alice = await viaKey(F.alice)
+    expect(await approveSpec({ specId: draft.id, expectedVersion: 1 }, alice)).toMatchObject({ approved: true, reviewState: 'approved', error: null })
+    // Rewriting it in the app makes it their own work: the new version needs someone else.
+    await updateSpec(draft.id, { body: 'My own words.' }, F.alice)
+    expect((await approveSpec({ specId: draft.id, expectedVersion: 2 }, alice)).error).toContain('You wrote this spec')
+  })
+
   it("won't let someone approve their own spec alone, refuses a stale version, and reports each item separately", async () => {
     const own = await plainSpec(F.alice, 'Mine')
     const other = await plainSpec(ERIN, 'Theirs')

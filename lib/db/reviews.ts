@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from './index'
-import { assetOwners, assets, codePlanAssets, codePlans, comments, productMembers, reviewDecisions, reviewParticipants, reviews, specLinks, specs, tasks, users } from './schema'
+import { assetOwners, assets, codePlanAssets, codePlans, comments, productMembers, reviewDecisions, reviewParticipants, reviews, specLinks, specRevisions, specs, tasks, users } from './schema'
 import { ForbiddenError, NOT_ACCESSIBLE_MESSAGE, assertCanWrite, getProductRole } from './authz'
 import { logAudit } from './audit'
 import { specAssetAnchors } from './specs'
@@ -58,6 +58,31 @@ async function subjectAuthorIds(subjectType: ReviewSubjectType, subjectId: strin
   }
   const p = await db.query.codePlans.findFirst({ where: eq(codePlans.id, subjectId) })
   return p ? [p.creatorId, ...(p.ownerId ? [p.ownerId] : [])] : []
+}
+
+/**
+ * Whether this person wrote the subject themselves. A draft their agent
+ * created with their key is attributed to them but they haven't read it yet,
+ * so reviewing it is a real review: it only counts as theirs once they
+ * created or edited it in person. Owning a plan always counts.
+ */
+export async function personallyAuthored(subjectType: ReviewSubjectType, subjectId: string, userId: string): Promise<boolean> {
+  if (subjectType === 'code_plan') {
+    const p = await db.query.codePlans.findFirst({ where: eq(codePlans.id, subjectId) })
+    return !!p && (p.ownerId === userId || (p.creatorId === userId && p.createdByKind !== 'agent'))
+  }
+  const s = await db.query.specs.findFirst({ where: eq(specs.id, subjectId) })
+  if (!s) return false
+  if (s.createdById === userId && s.createdByKind !== 'agent') return true
+  return (await personallyEditedSpecs(userId, [subjectId])).has(subjectId)
+}
+
+/** Specs with a version this person wrote in person (not through an agent). */
+export async function personallyEditedSpecs(userId: string, specIds: string[]): Promise<Set<string>> {
+  if (!specIds.length) return new Set()
+  const rows = await db.select({ id: specRevisions.specId, kind: specRevisions.createdByKind }).from(specRevisions)
+    .where(and(inArray(specRevisions.specId, specIds), eq(specRevisions.createdById, userId)))
+  return new Set(rows.filter((r) => r.kind !== 'agent').map((r) => r.id))
 }
 
 export const REVIEW_MANAGE_FORBIDDEN = "Only the person who requested this review, the author, the product's engineering managers or an org admin can change it."
@@ -223,7 +248,7 @@ export async function requestReview(input: z.input<typeof reviewRequestInput>, a
   const alone = audience.has(actor.id) && audience.size === 1
   if (opts.asReviewer) {
     if (!audience.has(actor.id)) throw new ForbiddenError('Recording a review decision needs edit access to this product.')
-    if (chosen.size === 0 && !alone && (await subjectAuthorIds(data.subjectType, data.subjectId)).includes(actor.id)) {
+    if (chosen.size === 0 && !alone && await personallyAuthored(data.subjectType, data.subjectId, actor.id)) {
       throw new ForbiddenError(`You wrote this ${noun}, so someone else needs to approve it. Request a review from them instead.`)
     }
     const own = (await suggestReviewers(data.subjectType, data.subjectId)).find((s) => s.userId === actor.id)

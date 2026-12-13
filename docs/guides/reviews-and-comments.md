@@ -118,6 +118,11 @@ the agent only records what they stated.
   with editor or admin role, the key must have write scope, and every call
   names the version the person reviewed. If the content changed since, the
   call is refused and nothing is recorded.
+- **Drafts your agent wrote.** A spec or plan your agent created with your key
+  is attributed to you, but you haven't reviewed it yet. It appears in your
+  review queue and you can approve it. Once you create or edit a version in
+  the app yourself, it is your own work and someone else has to approve it.
+  Owning a plan always counts as your own work.
 - **Always visible.** Requests, decisions, reviewer changes and withdrawals
   that came through an agent are stored with the channel and the key's name
   and prefix (never the key). The review panel shows a **via agent** badge,

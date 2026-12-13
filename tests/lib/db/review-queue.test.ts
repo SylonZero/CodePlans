@@ -65,6 +65,14 @@ describe('review queue', () => {
     expect(((await getReviewQueue(F.bob, { limit: 25 })) as Page).items.length).toBe(s.total)
   })
 
+  it("queues a draft the person's agent wrote, but not one they wrote themselves", async () => {
+    const drafted = await createSpec({ productId: F.productShared, title: 'Drafted by my agent', body: 'b', specType: 'api', area: 'api' }, F.bob, 'agent')
+    const own = await spec('Written by me', F.bob)
+    const rows = await everything(F.bob)
+    expect(rows.find((r) => r.subjectId === drafted.id)).toMatchObject({ section: 'unrequested', canDecide: true })
+    expect(rows.find((r) => r.subjectId === own.id)).toBeUndefined()
+  })
+
   it('interleaves specs and plans by rank and bundles a plan with its queued specs, specs first', async () => {
     const created = await spec('New endpoint', ERIN)
     await linkSpec(created.id, 'code_plan', F.planDraft, 'creates', F.alice)

@@ -6,7 +6,7 @@ import {
 } from './schema'
 import { productAccessWhere, getTasks, getOwnedAssets, type OwnedAsset } from './queries'
 import { getUserResponsibilities } from './responsibilities'
-import { canRatify, listOpenReviews, type ReviewListRow } from './reviews'
+import { canRatify, listOpenReviews, personallyEditedSpecs, type ReviewListRow } from './reviews'
 import { OPEN_STATES, isApprovedNow, lastApprovedVersion, planDeliveryState, specDeliveries, subjectReviewInfo, type DeliveryState, type SubjectReviewState } from './review-state'
 import { getProductRole } from './authz'
 import { AGENT_DECISIONS_BLOCKED, getAgentDecisions, getWorkflowLevel } from './workflow'
@@ -494,13 +494,19 @@ async function buildReviewQueue(userId: string, ctx: WorkContext, awaiting: Revi
     subjectReviewInfo('spec', liveSpecs.map((x) => ({ id: x.id, version: x.version }))),
     subjectReviewInfo('code_plan', plans.map((x) => ({ id: x.id, version: x.revision }))),
   ])
+  // A draft the person's agent created isn't their own work until they create or edit it in person.
+  const editedInPerson = await personallyEditedSpecs(userId, liveSpecs.filter((x) => x.createdById === userId).map((x) => x.id))
+  const wroteSpec = (sp: { id: string; createdById: string | null; createdByKind: string | null }) =>
+    sp.createdById === userId && (sp.createdByKind !== 'agent' || editedInPerson.has(sp.id))
+  const wrotePlan = (pl: { creatorId: string; ownerId: string | null; createdByKind: string | null }) =>
+    pl.ownerId === userId || (pl.creatorId === userId && pl.createdByKind !== 'agent')
   for (const sp of liveSpecs) {
     const info = specInfo.get(sp.id)!
     if (info.openReview || info.approvedNow) continue
     const staleMine = staleSubjects.get(`spec:${sp.id}`)
     if (staleMine) { add({ subjectType: 'spec', subjectId: sp.id, productId: sp.productId, review: null, reason: 'approver', lenses: lensesForReviewReason(staleMine.reason), staleApproval: true }); continue }
     // Nobody reviews their own work while someone else could.
-    if (sp.createdById === userId) continue
+    if (wroteSpec(sp)) continue
     const why = responsibleFor(sp.productId, assetsOfSpec(sp.id), sp.area, true)
     if (why) add({ subjectType: 'spec', subjectId: sp.id, productId: sp.productId, review: null, ...why, staleApproval: false })
   }
@@ -509,7 +515,7 @@ async function buildReviewQueue(userId: string, ctx: WorkContext, awaiting: Revi
     if (info.openReview || info.approvedNow) continue
     const staleMine = staleSubjects.get(`code_plan:${pl.id}`)
     if (staleMine) { add({ subjectType: 'code_plan', subjectId: pl.id, productId: pl.productId, review: null, reason: 'approver', lenses: lensesForReviewReason(staleMine.reason), staleApproval: true }); continue }
-    if (pl.creatorId === userId || pl.ownerId === userId) continue
+    if (wrotePlan(pl)) continue
     const why = responsibleFor(pl.productId, assetsOfPlan(pl.id), null, false)
     if (why) add({ subjectType: 'code_plan', subjectId: pl.id, productId: pl.productId, review: null, ...why, staleApproval: false })
   }
@@ -584,7 +590,7 @@ async function buildReviewQueue(userId: string, ctx: WorkContext, awaiting: Revi
       participant: !!me, required, pending, outdated: !!me?.outdated, staleApproval: c.staleApproval, lastDecision,
       gatedBlocks, overdue: due === 'overdue', approvedNow: info.approvedNow, delivery, hasReview: !!r,
     })
-    const authored = isSpec ? spec!.createdById === userId : plan!.creatorId === userId || plan!.ownerId === userId
+    const authored = isSpec ? wroteSpec(spec!) : wrotePlan(plan!)
     const blocked = set.agentDecisions === 'blocked'
     const canDecide = set.canWrite && !blocked && (r ? !!me : isSpec && !authored)
     const verb = section === 'look_again' ? 'Look again'
