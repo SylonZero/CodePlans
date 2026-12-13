@@ -169,7 +169,7 @@ const handler = createMcpHandler(
       id: z.string(), version: z.number().int().positive(),
     }, async ({ id, version }, extra) => json((await getSpecRevision(id, version, uid(extra))) ?? { error: `Version ${version} of this spec was not retained` }))
     // ── My Work & notifications ────────────────────────────────────────────
-    server.tool('get_my_work', "What's waiting on the key owner, in the same bands as the My Work page: needsYou (each item has a verb, a reason it is theirs, and a url), inFlight (tasks grouped by plan with the plan's specs, approval state and PR status; plans they own; specs they're writing) and watching. Start a session here. Optionally scope to one product; lens panels for their responsibilities are included.", {
+    server.tool('get_my_work', "What's waiting on the key owner, in the same bands as the My Work page: needsYou (each item has a verb, a reason it is theirs, and a url; review items also carry the review queue's section and rank, so get_my_work and get_review_queue agree), inFlight (tasks grouped by plan with the plan's specs, approval state and PR status; plans they own; specs they're writing) and watching. Start a session here. Optionally scope to one product; lens panels for their responsibilities are included.", {
       productId: z.string().optional(),
     }, async ({ productId }, extra) => {
       const { getMyWork } = await import('@/lib/db/my-work')
@@ -450,6 +450,14 @@ const handler = createMcpHandler(
           defaults: 'Unset layers display a default from asset type (app→frontend, service→backend, datastore→data, platform→infra, library→shared). Set explicit layers where the default is wrong — e.g. a library that is really domain logic gets layer "domain".',
         },
         specs: 'Native GFM documents owned by one product. Recommended specType values: feature, ux, test, workflow, schema, api, architecture, integration, ops; custom strings and area are supported. Use create_spec/link_spec; specUrl is deprecated and read-only. Use update_spec for edits and supersede_spec for changed approaches.',
+        reviewSweep: [
+          'get_review_queue with no arguments: tell the person what is waiting by section and propose a pass (suggestedPass).',
+          'Take the next few items in rank order. Read each subject (get_spec / get_code_plan), its bundle, and the pinned revision when versionsBehind is set (get_spec_revision). Summarise what it commits to and what was delivered, and say why it is ranked there (why).',
+          'The person states a decision per item. Record exactly those with approve_spec or decide_review, each with the version they read; ask for a ratificationNote (who approved, when, through what channel) where approval was given outside CodePlans.',
+          'Fetch the next few (section, limit, cursor). Stop when the person does.',
+          'Report what was recorded, what still waits on other reviewers (stillWaitingOn / waitingOn), and what failed.',
+          'Never record a decision the person has not stated for that item. Every decision you record is stored and shown as recorded through an agent, with this key.',
+        ],
         product: 'A planning boundary, not a repo boundary. One product can span repos; a monorepo can host several products. Shared platform libraries serving multiple products go in a dedicated Platform product — cross-product dependency edges and impact analysis work.',
         assetTest: 'Model something as an asset only if: (a) code plans will target it, (b) tech debt will be registered against it, or (c) it must appear in blast-radius reports. Assets are coordination units, not folders.',
         tiers: [
