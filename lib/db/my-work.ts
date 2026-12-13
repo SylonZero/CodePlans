@@ -109,10 +109,20 @@ async function workContext(userId: string, opts: { productId?: string }) {
   if (ownedAssetIds.length) lenses.push('code_owner')
   if (architectOf.length) lenses.push('architect')
   if (emProducts.length) lenses.push('eng_manager')
-  const defaultLens: Lens = lenses.includes('eng_manager') ? 'eng_manager' : lenses.includes('architect') ? 'architect' : lenses.includes('code_owner') ? 'code_owner' : 'developer'
-  return { productIds, productName, emProducts, architectOf, ownedAssetIds, lenses, defaultLens }
+  return { productIds, productName, emProducts, architectOf, ownedAssetIds, lenses, defaultLens: defaultLensOf(lenses) }
 }
 type WorkContext = Awaited<ReturnType<typeof workContext>>
+
+const LENS_ORDER: Lens[] = ['developer', 'code_owner', 'architect', 'eng_manager']
+const defaultLensOf = (lenses: Lens[]): Lens =>
+  lenses.includes('eng_manager') ? 'eng_manager' : lenses.includes('architect') ? 'architect' : lenses.includes('code_owner') ? 'code_owner' : 'developer'
+
+/** Products the person administers (org owners/admins, solo owners). */
+async function administeredProducts(userId: string, productIds: string[]): Promise<string[]> {
+  const out: string[] = []
+  for (const id of productIds) if ((await getProductRole(userId, id)) === 'admin') out.push(id)
+  return out
+}
 
 const lensesForReviewReason = (reason: string): Lens[] =>
   reason === 'architect' ? ['architect'] : reason === 'code_owner' ? ['code_owner'] : reason === 'eng_manager' ? ['eng_manager'] : ['developer']
@@ -428,7 +438,7 @@ const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low']
  * have reviewed and no approval covers. Items with an open review are keyed
  * `review:<id>`; the rest `spec:<id>` or `code_plan:<id>`.
  */
-async function buildReviewQueue(userId: string, ctx: WorkContext, awaiting: ReviewListRow[]): Promise<ReviewQueueRow[]> {
+async function buildReviewQueue(userId: string, ctx: WorkContext, awaiting: ReviewListRow[], admin?: string[]): Promise<ReviewQueueRow[]> {
   const { productIds, productName, emProducts, architectOf, ownedAssetIds } = ctx
   if (!productIds.length) return []
   const today = new Date().toISOString().slice(0, 10)
@@ -485,8 +495,7 @@ async function buildReviewQueue(userId: string, ctx: WorkContext, awaiting: Revi
     ]
   }
   // Product admins (org owners/admins, solo owners) answer for everything unreviewed in it, after any closer responsibility.
-  const adminProducts: string[] = []
-  for (const id of productIds) if ((await getProductRole(userId, id)) === 'admin') adminProducts.push(id)
+  const adminProducts = admin ?? await administeredProducts(userId, productIds)
   const responsibleFor = (productId: string, assetIds: string[], area: string | null | undefined, isSpec: boolean): { reason: string; lenses: Lens[] } | null => {
     if (assetIds.some((a) => ownedAssetIds.includes(a))) return { reason: 'code_owner', lenses: ['code_owner'] }
     if (isSpec && architectOf.some((a) => a.productId === productId && (!a.area || a.area.toLowerCase() === (area ?? '').toLowerCase()))) return { reason: 'architect', lenses: ['architect'] }
@@ -640,7 +649,8 @@ const PASS_SIZE = 12
 export async function getReviewQueue(userId: string, filters: ReviewQueueFilters = {}) {
   const ctx = await workContext(userId, { productId: filters.productId })
   const awaiting = ctx.productIds.length ? await listOpenReviews(userId, { productIds: ctx.productIds, awaitingUserId: userId }) : []
-  const queue = await buildReviewQueue(userId, ctx, awaiting)
+  const adminProducts = await administeredProducts(userId, ctx.productIds)
+  const queue = await buildReviewQueue(userId, ctx, awaiting, adminProducts)
   const drill = filters.section || filters.lens || filters.subjectType || filters.limit || filters.cursor
   if (drill) {
     const rows = queue.filter((q) => (!filters.section || q.section === filters.section)
@@ -651,16 +661,23 @@ export async function getReviewQueue(userId: string, filters: ReviewQueueFilters
     const rows = queue.filter((q) => q.section === section)
     return { section, label: SECTION_LABELS[section], count: rows.length, top: rows[0]?.title ?? null }
   })
-  let room = PASS_SIZE
+  // One sitting: the top of the ranked queue, grouped by section in the order
+  // each section's best item appears.
   const suggestedPass: { section: ReviewSection; count: number }[] = []
-  for (const s of sections) {
-    if (!s.count || room <= 0) continue
-    suggestedPass.push({ section: s.section, count: Math.min(s.count, room) })
-    room -= s.count
+  for (const q of queue.slice(0, PASS_SIZE)) {
+    const entry = suggestedPass.find((p) => p.section === q.section)
+    if (entry) entry.count++
+    else suggestedPass.push({ section: q.section, count: 1 })
   }
+  // The queue's lenses cover every lens its rows carry: a product admin's
+  // unreviewed items surface under eng_manager even with no responsibility, and
+  // a review can outlive the responsibility that put the person on it. My Work
+  // keeps the responsibility-based list, since its lens panels come from those.
+  const offered = new Set<Lens>([...ctx.lenses, ...queue.flatMap((q) => q.lenses), ...(adminProducts.length ? ['eng_manager' as const] : [])])
+  const lenses = LENS_ORDER.filter((l) => offered.has(l))
   return {
     total: queue.length,
     totals: { spec: queue.filter((q) => q.subjectType === 'spec').length, code_plan: queue.filter((q) => q.subjectType === 'code_plan').length },
-    sections, next: queue.slice(0, QUEUE_PAGE), lenses: ctx.lenses, defaultLens: ctx.defaultLens, suggestedPass,
+    sections, next: queue.slice(0, QUEUE_PAGE), lenses, defaultLens: defaultLensOf(lenses), suggestedPass,
   }
 }

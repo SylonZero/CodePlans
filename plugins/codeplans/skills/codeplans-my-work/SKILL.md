@@ -34,8 +34,8 @@ review backlog, ratify work that went ahead):
 1. `get_review_queue` with no arguments. It returns a summary, never the
    whole queue: sections with counts (`blocking`, `look_again`, `catch_up`,
    `requested`, `unrequested`, `optional`), the next 5 items in rank order
-   and a `suggestedPass`. Tell the user what is waiting, by section, and
-   propose a pass.
+   and a `suggestedPass` (the top items by rank, counted by section in rank
+   order). Tell the user what is waiting, by section, and propose a pass.
 2. Take the next few items in rank order (drill down with `section`, `lens`,
    `limit` and `cursor`). For each, read the subject with `get_spec` or
    `get_code_plan`, its bundle (a plan and its specs arrive together, specs

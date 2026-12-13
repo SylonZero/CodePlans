@@ -2,7 +2,8 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest'
 import { runMigrations, seedFixtures, clearTables, F } from '@/tests/helpers/db'
 import { db } from '@/lib/db'
-import { organizationMembers, productSettings, users } from '@/lib/db/schema'
+import { codePlans, organizationMembers, productSettings, users } from '@/lib/db/schema'
+import { eq } from 'drizzle-orm'
 import { createSpec, linkSpec } from '@/lib/db/specs'
 import { setAssetOwners } from '@/lib/db/mutations'
 import { addProductMember } from '@/lib/db/responsibilities'
@@ -76,6 +77,40 @@ describe('review queue', () => {
   it('shows a product admin everything unreviewed in it, even with no responsibility there', async () => {
     const s = await createSpec({ productId: F.productShared, title: 'Nobody owns this area', body: 'b', specType: 'feature', area: 'nowhere' }, ERIN)
     expect((await everything(F.alice)).find((r) => r.subjectId === s.id)).toMatchObject({ section: 'unrequested', reason: 'admin', canDecide: true })
+  })
+
+  it("offers a product admin the lens their queue rows carry, even with no responsibility", async () => {
+    const s = await createSpec({ productId: F.productShared, title: 'Admin only', body: 'b', specType: 'feature', area: 'nowhere' }, ERIN)
+    const sum = await summary(F.alice)
+    expect(sum.lenses).toContain('eng_manager')
+    expect(sum.defaultLens).toBe('eng_manager')
+    const page = (await getReviewQueue(F.alice, { lens: 'eng_manager', limit: 25 })) as Page
+    expect(page.items.find((r) => r.subjectId === s.id)).toMatchObject({ reason: 'admin', lenses: ['eng_manager'] })
+    for (const row of await everything(F.alice)) for (const l of row.lenses) expect(sum.lenses).toContain(l)
+  })
+
+  it('suggests a pass from the top of the ranked queue, by section in rank order', async () => {
+    // Reviews expected, so the completed plan is a catch-up item: delivered, which ranks below not-started work.
+    await (db as any).insert(productSettings).values({ productId: F.productShared, workflowLevel: 'guided' })
+    await (db as any).update(codePlans).set({ status: 'cancelled' }).where(eq(codePlans.id, F.planActive))
+    for (let i = 0; i < 3; i++) await spec(`Unrequested ${i}`, ERIN)
+    const rows = await everything(F.bob)
+    const catchUp = rows.filter((r) => r.section === 'catch_up')
+    const unrequested = rows.filter((r) => r.section === 'unrequested')
+    expect(catchUp.length).toBeGreaterThan(0)
+    // A later section in fixed order holds items ranked above every catch-up item.
+    expect(unrequested[0].rank).toBeLessThan(catchUp[0].rank)
+    const top = rows.slice(0, 12)
+    const expected: { section: string; count: number }[] = []
+    for (const r of top) {
+      const e = expected.find((x) => x.section === r.section)
+      if (e) e.count++
+      else expected.push({ section: r.section, count: 1 })
+    }
+    const { suggestedPass } = await summary(F.bob)
+    expect(suggestedPass).toEqual(expected)
+    expect(suggestedPass[0].section).toBe('unrequested')
+    expect(suggestedPass.findIndex((x) => x.section === 'unrequested')).toBeLessThan(suggestedPass.findIndex((x) => x.section === 'catch_up'))
   })
 
   it('interleaves specs and plans by rank and bundles a plan with its queued specs, specs first', async () => {
