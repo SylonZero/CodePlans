@@ -6,7 +6,7 @@ import {
 } from './schema'
 import { productAccessWhere, getTasks, getOwnedAssets, type OwnedAsset } from './queries'
 import { getUserResponsibilities } from './responsibilities'
-import { canRatify, listOpenReviews, type ReviewListRow } from './reviews'
+import { canRatify, listOpenReviews, personallyEditedSpecs, type ReviewListRow } from './reviews'
 import { OPEN_STATES, isApprovedNow, lastApprovedVersion, planDeliveryState, specDeliveries, subjectReviewInfo, type DeliveryState, type SubjectReviewState } from './review-state'
 import { getProductRole } from './authz'
 import { AGENT_DECISIONS_BLOCKED, getAgentDecisions, getWorkflowLevel } from './workflow'
@@ -484,23 +484,33 @@ async function buildReviewQueue(userId: string, ctx: WorkContext, awaiting: Revi
       ...itemRows.filter((w) => mine.some((l) => l.targetType === 'work_item' && l.targetId === w.id) && w.assetId).map((w) => w.assetId!),
     ]
   }
+  // Product admins (org owners/admins, solo owners) answer for everything unreviewed in it, after any closer responsibility.
+  const adminProducts: string[] = []
+  for (const id of productIds) if ((await getProductRole(userId, id)) === 'admin') adminProducts.push(id)
   const responsibleFor = (productId: string, assetIds: string[], area: string | null | undefined, isSpec: boolean): { reason: string; lenses: Lens[] } | null => {
     if (assetIds.some((a) => ownedAssetIds.includes(a))) return { reason: 'code_owner', lenses: ['code_owner'] }
     if (isSpec && architectOf.some((a) => a.productId === productId && (!a.area || a.area.toLowerCase() === (area ?? '').toLowerCase()))) return { reason: 'architect', lenses: ['architect'] }
     if (emProducts.includes(productId)) return { reason: 'eng_manager', lenses: ['eng_manager'] }
+    if (adminProducts.includes(productId)) return { reason: 'admin', lenses: ['eng_manager'] }
     return null
   }
   const [specInfo, planInfo] = await Promise.all([
     subjectReviewInfo('spec', liveSpecs.map((x) => ({ id: x.id, version: x.version }))),
     subjectReviewInfo('code_plan', plans.map((x) => ({ id: x.id, version: x.revision }))),
   ])
+  // A draft the person's agent created isn't their own work until they create or edit it in person.
+  const editedInPerson = await personallyEditedSpecs(userId, liveSpecs.filter((x) => x.createdById === userId).map((x) => x.id))
+  const wroteSpec = (sp: { id: string; createdById: string | null; createdByKind: string | null }) =>
+    sp.createdById === userId && (sp.createdByKind !== 'agent' || editedInPerson.has(sp.id))
+  const wrotePlan = (pl: { creatorId: string; ownerId: string | null; createdByKind: string | null }) =>
+    pl.ownerId === userId || (pl.creatorId === userId && pl.createdByKind !== 'agent')
   for (const sp of liveSpecs) {
     const info = specInfo.get(sp.id)!
     if (info.openReview || info.approvedNow) continue
     const staleMine = staleSubjects.get(`spec:${sp.id}`)
     if (staleMine) { add({ subjectType: 'spec', subjectId: sp.id, productId: sp.productId, review: null, reason: 'approver', lenses: lensesForReviewReason(staleMine.reason), staleApproval: true }); continue }
     // Nobody reviews their own work while someone else could.
-    if (sp.createdById === userId) continue
+    if (wroteSpec(sp)) continue
     const why = responsibleFor(sp.productId, assetsOfSpec(sp.id), sp.area, true)
     if (why) add({ subjectType: 'spec', subjectId: sp.id, productId: sp.productId, review: null, ...why, staleApproval: false })
   }
@@ -509,7 +519,7 @@ async function buildReviewQueue(userId: string, ctx: WorkContext, awaiting: Revi
     if (info.openReview || info.approvedNow) continue
     const staleMine = staleSubjects.get(`code_plan:${pl.id}`)
     if (staleMine) { add({ subjectType: 'code_plan', subjectId: pl.id, productId: pl.productId, review: null, reason: 'approver', lenses: lensesForReviewReason(staleMine.reason), staleApproval: true }); continue }
-    if (pl.creatorId === userId || pl.ownerId === userId) continue
+    if (wrotePlan(pl)) continue
     const why = responsibleFor(pl.productId, assetsOfPlan(pl.id), null, false)
     if (why) add({ subjectType: 'code_plan', subjectId: pl.id, productId: pl.productId, review: null, ...why, staleApproval: false })
   }
@@ -584,7 +594,7 @@ async function buildReviewQueue(userId: string, ctx: WorkContext, awaiting: Revi
       participant: !!me, required, pending, outdated: !!me?.outdated, staleApproval: c.staleApproval, lastDecision,
       gatedBlocks, overdue: due === 'overdue', approvedNow: info.approvedNow, delivery, hasReview: !!r,
     })
-    const authored = isSpec ? spec!.createdById === userId : plan!.creatorId === userId || plan!.ownerId === userId
+    const authored = isSpec ? wroteSpec(spec!) : wrotePlan(plan!)
     const blocked = set.agentDecisions === 'blocked'
     const canDecide = set.canWrite && !blocked && (r ? !!me : isSpec && !authored)
     const verb = section === 'look_again' ? 'Look again'
@@ -595,7 +605,7 @@ async function buildReviewQueue(userId: string, ctx: WorkContext, awaiting: Revi
       key, subjectType: c.subjectType, subjectId: c.subjectId, title: spec?.title ?? plan!.title, productId: c.productId, product: productName.get(c.productId) ?? '',
       section, verb, reason: c.reason, lenses: c.lenses, why: rankWhy(factors), score: rankScore(factors),
       effort: effortOf({ bodyLength: (spec?.body ?? plan?.description ?? '').length, linkedSpecs: isSpec ? 0 : (planSpecs.get(c.subjectId) ?? []).length, versionsBehind }),
-      reviewId: r?.id ?? info.reviewId, reviewState: info.reviewState, requestedVia: r?.requestedVia ?? null, agentInvolved: r?.agentInvolved ?? info.agentInvolved,
+      reviewId: r?.id ?? info.reviewId, reviewState: info.reviewState, requestedVia: r?.requestedVia ?? (staleReview?.requestedByKind as 'user' | 'agent' | undefined) ?? null, agentInvolved: r?.agentInvolved ?? info.agentInvolved,
       // With no review yet, approving opens one with the person as a required reviewer.
       version, deliveryState: delivery, versionsBehind, required: factors.required, dueAt: r?.dueAt ?? null, waitingOn: othersWaiting.map((p) => p.name),
       canDecide, canRatify: set.canRatify, workflowLevel: set.level, agentDecisions: set.agentDecisions,

@@ -65,6 +65,19 @@ describe('review queue', () => {
     expect(((await getReviewQueue(F.bob, { limit: 25 })) as Page).items.length).toBe(s.total)
   })
 
+  it("queues a draft the person's agent wrote, but not one they wrote themselves", async () => {
+    const drafted = await createSpec({ productId: F.productShared, title: 'Drafted by my agent', body: 'b', specType: 'api', area: 'api' }, F.bob, 'agent')
+    const own = await spec('Written by me', F.bob)
+    const rows = await everything(F.bob)
+    expect(rows.find((r) => r.subjectId === drafted.id)).toMatchObject({ section: 'unrequested', canDecide: true })
+    expect(rows.find((r) => r.subjectId === own.id)).toBeUndefined()
+  })
+
+  it('shows a product admin everything unreviewed in it, even with no responsibility there', async () => {
+    const s = await createSpec({ productId: F.productShared, title: 'Nobody owns this area', body: 'b', specType: 'feature', area: 'nowhere' }, ERIN)
+    expect((await everything(F.alice)).find((r) => r.subjectId === s.id)).toMatchObject({ section: 'unrequested', reason: 'admin', canDecide: true })
+  })
+
   it('interleaves specs and plans by rank and bundles a plan with its queued specs, specs first', async () => {
     const created = await spec('New endpoint', ERIN)
     await linkSpec(created.id, 'code_plan', F.planDraft, 'creates', F.alice)
