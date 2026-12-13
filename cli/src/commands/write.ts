@@ -158,6 +158,31 @@ export const itemStatus: Command = {
   },
 }
 
+const DECISIONS = ['approved', 'changes_requested', 'commented'] as const
+type Decided = { reviewId: string; state: string; version: number; approvedNow: boolean; canActivate?: boolean; activationBlockedBy?: string[] }
+
+export const reviewDecide: Command = {
+  name: 'review decide',
+  summary: 'Record your own decision on a review (shown as recorded through an agent, with this key)',
+  usage: 'codeplans review decide <reviewId> approved|changes_requested|commented --version <n> [--note <text>] [--ratify --ratification-note <text>]',
+  details: '--version is the version you reviewed; the decision is refused if the content has changed since.\n--ratify records an approval given outside CodePlans (org admins, architects and engineering managers only) and needs --ratification-note: who approved, when, and through what channel.',
+  options: { version: { type: 'string' }, note: { type: 'string' }, ratify: { type: 'boolean' }, 'ratification-note': { type: 'string' } },
+  minArgs: 2,
+  async run(ctx, [reviewId, decision], values) {
+    const expectedVersion = Number(str(values.version))
+    if (!Number.isInteger(expectedVersion) || expectedVersion < 1) throw new CliError(`--version is required: the version you reviewed.\nUsage: ${reviewDecide.usage}`, EXIT.usage)
+    const ratified = values.ratify === true
+    if (ratified && !str(values['ratification-note'])) throw new CliError('--ratify needs --ratification-note: who approved, when, and through what channel', EXIT.usage)
+    const result = await ctx.client().call<Decided>('decide_review', {
+      reviewId, decision: oneOf(decision, DECISIONS, 'decision'), expectedVersion,
+      ...(str(values.note) ? { note: str(values.note) } : {}),
+      ...(ratified ? { ratified, ratificationNote: str(values['ratification-note']) } : {}),
+    })
+    const blocked = result.activationBlockedBy?.length ? ` ${paint(ctx.out, 'dim', `(${result.activationBlockedBy.join('; ')})`)}` : ''
+    done(ctx, result, `${decision.replace('_', ' ')} v${expectedVersion}; review is ${result.state.replace('_', ' ')}${blocked}`)
+  },
+}
+
 /** "k=v": the value is parsed as JSON when it parses (numbers, booleans, arrays), else kept as a string. */
 export function parseArg(pair: string): [string, unknown] {
   const eq = pair.indexOf('=')

@@ -81,6 +81,40 @@ describe('run', () => {
   })
 })
 
+describe('review', () => {
+  const row = { key: 'review:r1', subjectType: 'spec', subjectId: 's1', title: 'Billing retries', product: 'Web', section: 'blocking', verb: 'Review', why: ['blocks activation'], effort: 'small', version: 3, reviewId: 'r1', bundleId: null, canDecide: true }
+
+  it('shows the queue summary, and passes drill-down filters through', async () => {
+    const summary = await cli(['review', 'queue'], {
+      get_review_queue: () => ({ total: 1, sections: [{ section: 'blocking', label: 'Blocking', count: 1 }], next: [row], suggestedPass: [] }),
+    })
+    expect(summary.code).toBe(0)
+    expect(summary.calls.at(-1)).toEqual({ name: 'get_review_queue', args: {} })
+    expect(summary.out).toMatch(/Review queue \(1\)/)
+    expect(summary.out).toMatch(/Billing retries\s+v3/)
+    const page = await cli(['review', 'queue', '--section', 'blocking', '--type', 'spec', '--limit', '10'], {
+      get_review_queue: () => ({ items: [row], total: 1, nextCursor: null }),
+    })
+    expect(page.calls.at(-1)).toEqual({ name: 'get_review_queue', args: { section: 'blocking', subjectType: 'spec', limit: 10 } })
+    expect((await cli(['review', 'queue', '--section', 'later'])).code).toBe(2)
+  })
+
+  it('records a decision against the version reviewed', async () => {
+    const r = await cli(['review', 'decide', 'r1', 'approved', '--version', '3', '--note', 'LGTM'], {
+      decide_review: () => ({ reviewId: 'r1', state: 'approved', version: 3, approvedNow: true, canActivate: true, activationBlockedBy: [] }),
+    })
+    expect(r.code).toBe(0)
+    expect(r.calls.at(-1)).toEqual({ name: 'decide_review', args: { reviewId: 'r1', decision: 'approved', expectedVersion: 3, note: 'LGTM' } })
+    expect(r.out).toMatch(/review is approved/)
+  })
+
+  it('needs a version, and a note to ratify', async () => {
+    expect((await cli(['review', 'decide', 'r1', 'approved'])).err).toMatch(/--version is required/)
+    expect((await cli(['review', 'decide', 'r1', 'approved', '--version', '3', '--ratify'])).err).toMatch(/ratification-note/)
+    expect((await cli(['review', 'decide', 'r1', 'lgtm', '--version', '3'])).code).toBe(2)
+  })
+})
+
 describe('parseArg', () => {
   it('parses JSON values and keeps the rest as text', () => {
     expect(parseArg('limit=5')).toEqual(['limit', 5])
