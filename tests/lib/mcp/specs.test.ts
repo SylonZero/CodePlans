@@ -64,7 +64,7 @@ describe('MCP write authorization', () => {
 })
 
 describe('MCP comments and reviews', () => {
-  it('lets an agent comment, request a review and read it, but offers no way to approve', async () => {
+  it('lets an agent comment, request a review and read it', async () => {
     const spec = unpack(await call('create_spec', { productId: F.productShared, title: 'Agent spec', body: 'Body text here', specType: 'api' }))
     const comment = unpack(await call('add_comment', { subjectType: 'spec', subjectId: spec.id, body: 'Please check @Bob', kind: 'question', anchor: { quote: 'Body text' }, mentionEmails: ['bob@test.local'] }))
     expect(comment).toMatchObject({ authorType: 'agent', kind: 'question', mentions: ['user-bob'] })
@@ -77,8 +77,8 @@ describe('MCP comments and reviews', () => {
     const summary = unpack(await call('get_review', { subjectType: 'spec', subjectId: spec.id }))
     expect(summary.current.participants).toEqual([expect.objectContaining({ name: 'Bob', decision: 'pending' })])
     expect(summary).not.toHaveProperty('audience')
+    expect(summary.viewer).toMatchObject({ canDecide: false, canRatify: true })
     expect(unpack(await call('list_reviews', { awaitingMe: true }, F.bob)).map((r: any) => r.subjectTitle)).toEqual(['Agent spec'])
-    expect([...registered.keys()].some((name) => /approve|decide/.test(name))).toBe(false)
     await expect(call('add_comment', { subjectType: 'spec', subjectId: spec.id, body: 'x' }, F.alice, false)).rejects.toThrow('read-only')
   })
 })
@@ -95,5 +95,60 @@ describe('MCP my work', () => {
     expect(notes.map((n: any) => n.eventType)).toEqual(expect.arrayContaining(['review.requested', 'comment.mention']))
     await call('mark_notifications_done', { ids: notes.map((n: any) => n.id) }, F.bob)
     expect(unpack(await call('list_notifications', {}, F.bob))).toEqual([])
+  })
+})
+
+describe('MCP review decisions', () => {
+  const ERIN = 'user-erin-mcp'
+  beforeEach(async () => {
+    const { users, organizationMembers } = await import('@/lib/db/schema.sqlite')
+    await (db as any).insert(users).values({ id: ERIN, email: 'erin-mcp@test.local', name: 'Erin', billingTier: 'free', role: 'editor', organizationId: F.org, featureFlags: {} })
+    await (db as any).insert(organizationMembers).values({ id: 'm-erin-mcp', organizationId: F.org, userId: ERIN, role: 'editor', joinedAt: new Date() })
+  })
+  /** As the route passes it: the key's owner, scopes, and the key that carried the call. */
+  const withKey = async (userId: string, scope: 'read' | 'write' = 'write') => {
+    const { createApiKey } = await import('@/lib/mcp/auth')
+    const key = await createApiKey(userId, 'laptop-claude', scope)
+    return { authInfo: { scopes: scope === 'write' ? ['read', 'write'] : ['read'], extra: { userId, keyId: key.id, keyName: 'laptop-claude', keyPrefix: key.keyPrefix } } }
+  }
+  const run = async (tool: string, data: unknown, extra: unknown) => unpack(await registered.get(tool)!(data, extra))
+
+  it('records the key owner\'s decision with the key, version-pinned, and a read key can see the queue but not decide', async () => {
+    const spec = await createSpec({ productId: F.productShared, title: 'Review me', body: 'b', specType: 'api' }, F.alice)
+    const review = unpack(await call('request_review', { subjectType: 'spec', subjectId: spec.id, reviewerEmails: ['erin-mcp@test.local'] }))
+    const readKey = await withKey(ERIN, 'read')
+    const queue = await run('get_review_queue', {}, readKey)
+    expect(queue.next[0]).toMatchObject({ key: `review:${review.id}`, canDecide: false })
+    expect(queue.next[0].note).toContain('read-only')
+    await expect(registered.get('decide_review')!({ reviewId: review.id, decision: 'approved', expectedVersion: 1 }, readKey)).rejects.toThrow('read-only')
+
+    const writeKey = await withKey(ERIN)
+    expect((await run('get_review_queue', {}, writeKey)).next[0]).toMatchObject({ canDecide: true, section: 'requested' })
+    const decided = await run('decide_review', { reviewId: review.id, decision: 'approved', expectedVersion: 1 }, writeKey)
+    expect(decided).toMatchObject({ reviewId: review.id, state: 'approved', approvedNow: true, canActivate: true })
+    const summary = unpack(await call('get_review', { subjectType: 'spec', subjectId: spec.id }))
+    expect(summary.history[0].participants[0]).toMatchObject({ name: 'Erin', decidedVia: 'agent', decidedViaKeyName: 'laptop-claude', ratified: false })
+    expect(summary.history[0].decisions).toEqual([expect.objectContaining({ via: 'agent', decision: 'approved', version: 1 })])
+    const listed = unpack(await call('list_specs', { reviewState: ['approved'] }))
+    expect(listed.items).toEqual([expect.objectContaining({ id: spec.id, approvedNow: true, agentInvolved: true, deliveryState: 'not_started', plans: { draft: 0, active: 0, completed: 0 } })])
+    expect(listed.items[0]).not.toHaveProperty('body')
+  })
+
+  it('approves and activates a batch per item, and manages reviewers with provenance', async () => {
+    const ok = await createSpec({ productId: F.productShared, title: 'Batch A', body: 'a', specType: 'api' }, ERIN)
+    const own = await createSpec({ productId: F.productShared, title: 'Batch B', body: 'b', specType: 'api' }, F.alice)
+    const key = await withKey(F.alice)
+    const { results } = await run('approve_spec', { items: [{ specId: ok.id, expectedVersion: 1 }, { specId: own.id, expectedVersion: 1 }], activate: true }, key)
+    expect(results[0]).toMatchObject({ specId: ok.id, approved: true, activated: true, error: null })
+    expect(results[1]).toMatchObject({ specId: own.id, approved: false, activated: false })
+    expect(results[1].error).toContain('someone else')
+    await expect(registered.get('approve_spec')!({ items: [{ specId: ok.id, expectedVersion: 1 }] }, extra(F.alice, false))).rejects.toThrow('read-only')
+
+    const review = unpack(await call('request_review', { subjectType: 'spec', subjectId: own.id, reviewerEmails: ['bob@test.local'] }))
+    expect(await run('add_reviewers', { reviewId: review.id, reviewers: [{ email: 'erin-mcp@test.local' }] }, key)).toEqual({ added: [ERIN] })
+    expect(await run('remove_reviewer', { reviewId: review.id, email: 'erin-mcp@test.local' }, key)).toEqual({ removed: ERIN })
+    expect(await run('withdraw_review', { reviewId: review.id }, key)).toMatchObject({ state: 'withdrawn' })
+    const withdrawn = unpack(await call('get_review', { subjectType: 'spec', subjectId: own.id }))
+    expect(withdrawn.history[0]).toMatchObject({ closedVia: 'agent', requestedVia: 'agent', agentInvolved: true })
   })
 })

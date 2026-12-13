@@ -2,12 +2,17 @@ import { and, desc, eq, gt, inArray, isNull, notInArray } from 'drizzle-orm'
 import { db } from './index'
 import {
   assetCapabilities, assetDependencies, assets, codePlanAssets, codePlans, products, releaseAssets, releases, reviewParticipants, reviews,
-  specLinks, specRevisions, specs, syncLog, workItemCodePlans, workItems,
+  specLinks, specRevisions, specs, syncLog, tasks as tasksTable, workItemCodePlans, workItems,
 } from './schema'
 import { productAccessWhere, getTasks, getOwnedAssets, type OwnedAsset } from './queries'
 import { getUserResponsibilities } from './responsibilities'
-import { listOpenReviews } from './reviews'
-import { OPEN_STATES, isApprovedNow, lastApprovedVersion } from './review-state'
+import { canRatify, listOpenReviews, type ReviewListRow } from './reviews'
+import { OPEN_STATES, isApprovedNow, lastApprovedVersion, planDeliveryState, specDeliveries, subjectReviewInfo, type DeliveryState, type SubjectReviewState } from './review-state'
+import { getProductRole } from './authz'
+import { AGENT_DECISIONS_BLOCKED, getAgentDecisions, getWorkflowLevel } from './workflow'
+import { dueState, effortOf, orderQueue, rankScore, rankWhy, sectionFor, REVIEW_SECTIONS, SECTION_LABELS, type ReviewSection, type Severity } from '@/lib/review-rank'
+import { paginate } from '@/lib/mcp/list-shape'
+import type { AgentDecisions, WorkflowLevel } from './schema.sqlite'
 import { listNotifications } from './notifications'
 import { getEvidenceGapsFor, EVIDENCE_GAP_LABELS } from './evidence-gaps'
 import type { ReviewReason } from './schema.sqlite'
@@ -39,6 +44,9 @@ export type InboxItem = {
   notificationId?: string
   /** Lenses that surface this item first; others still show it. */
   lenses: Lens[]
+  /** Review items: the review queue's section and overall rank (see get_review_queue). */
+  section?: ReviewSection
+  rank?: number
 }
 
 export type TaskGroup = {
@@ -88,36 +96,53 @@ const LENS_FOR_REASON = (reason: string): Lens[] => {
   return ['developer']
 }
 
-export async function getMyWork(userId: string, opts: { productId?: string } = {}): Promise<MyWork> {
+/** Who the person is in these products: what they can see and what they're responsible for. */
+async function workContext(userId: string, opts: { productId?: string }) {
   const visible = await db.select({ id: products.id, name: products.name }).from(products).where(await productAccessWhere(userId))
   const productIds = visible.map((p) => p.id).filter((id) => !opts.productId || id === opts.productId)
   const productName = new Map(visible.map((p) => [p.id, p.name]))
-  const today = new Date().toISOString().slice(0, 10)
-
   const responsibilities = await getUserResponsibilities(userId, productIds)
   const emProducts = responsibilities.filter((r) => r.kind === 'eng_manager').map((r) => r.productId)
   const architectOf = responsibilities.filter((r) => r.kind === 'architect') as { kind: 'architect'; productId: string; area: string | null }[]
   const ownedAssetIds = responsibilities.filter((r) => r.kind === 'code_owner').map((r) => (r as { assetId: string }).assetId)
-
   const lenses: Lens[] = ['developer']
   if (ownedAssetIds.length) lenses.push('code_owner')
   if (architectOf.length) lenses.push('architect')
   if (emProducts.length) lenses.push('eng_manager')
-  const defaultLens = lenses.includes('eng_manager') ? 'eng_manager' : lenses.includes('architect') ? 'architect' : lenses.includes('code_owner') ? 'code_owner' : 'developer'
+  const defaultLens: Lens = lenses.includes('eng_manager') ? 'eng_manager' : lenses.includes('architect') ? 'architect' : lenses.includes('code_owner') ? 'code_owner' : 'developer'
+  return { productIds, productName, emProducts, architectOf, ownedAssetIds, lenses, defaultLens }
+}
+type WorkContext = Awaited<ReturnType<typeof workContext>>
+
+const lensesForReviewReason = (reason: string): Lens[] =>
+  reason === 'architect' ? ['architect'] : reason === 'code_owner' ? ['code_owner'] : reason === 'eng_manager' ? ['eng_manager'] : ['developer']
+
+/** A review waiting on the person, as My Work and the review queue both show it. */
+function reviewInboxItem(r: ReviewListRow, userId: string, productName: Map<string, string>, today: string): InboxItem {
+  const me = r.participants.find((p) => p.userId === userId)!
+  const reason = (me.reason === 'requested' ? 'reviewer' : me.reason) as ReviewReason | 'reviewer'
+  return {
+    key: `review:${r.id}`, kind: 'review', verb: me.outdated ? 'Look again' : 'Review', title: r.subjectTitle,
+    detail: `${r.subjectType === 'spec' ? 'Spec' : 'Plan'} · requested by ${r.requestedByName ?? 'someone'}${me.required ? ' · required' : ''}${r.dueAt ? ` · due ${r.dueAt}` : ''}`,
+    url: `${r.subjectType === 'spec' ? '/specs' : '/plans'}/${r.subjectId}#review`, reason, productName: productName.get(r.productId), at: r.requestedAt,
+    urgent: !!r.dueAt && r.dueAt <= today, lenses: lensesForReviewReason(reason),
+  }
+}
+
+export async function getMyWork(userId: string, opts: { productId?: string } = {}): Promise<MyWork> {
+  const ctx = await workContext(userId, opts)
+  const { productIds, productName, emProducts, architectOf, ownedAssetIds, lenses, defaultLens } = ctx
+  const today = new Date().toISOString().slice(0, 10)
 
   const needsYou: InboxItem[] = []
 
-  // Reviews waiting on me.
+  // Reviews waiting on me, placed where the review queue puts them so both surfaces agree.
   const awaiting = await listOpenReviews(userId, { productIds, awaitingUserId: userId })
+  const queue = new Map((await buildReviewQueue(userId, ctx, awaiting)).map((q) => [q.key, q]))
   for (const r of awaiting) {
-    const me = r.participants.find((p) => p.userId === userId)!
-    const reason = (me.reason === 'requested' ? 'reviewer' : me.reason) as ReviewReason | 'reviewer'
-    needsYou.push({
-      key: `review:${r.id}`, kind: 'review', verb: me.outdated ? 'Look again' : 'Review', title: r.subjectTitle,
-      detail: `${r.subjectType === 'spec' ? 'Spec' : 'Plan'} · requested by ${r.requestedByName ?? 'someone'}${me.required ? ' · required' : ''}${r.dueAt ? ` · due ${r.dueAt}` : ''}`,
-      url: `${r.subjectType === 'spec' ? '/specs' : '/plans'}/${r.subjectId}#review`, reason, productName: productName.get(r.productId), at: r.requestedAt,
-      urgent: !!r.dueAt && r.dueAt <= today, lenses: reason === 'architect' ? ['architect'] : reason === 'code_owner' ? ['code_owner'] : reason === 'eng_manager' ? ['eng_manager'] : ['developer'],
-    })
+    const item = reviewInboxItem(r, userId, productName, today)
+    const q = queue.get(item.key)
+    needsYou.push(q ? { ...item, verb: q.verb, section: q.section, rank: q.rank, urgent: item.urgent || q.section === 'blocking' } : item)
   }
 
   // Changes requested on things I asked to have reviewed or authored, by any
@@ -246,7 +271,24 @@ export async function getMyWork(userId: string, opts: { productId?: string } = {
 
 function sortInbox(items: InboxItem[]) {
   const rank: Record<InboxItem['kind'], number> = { changes_requested: 0, review: 1, overdue_task: 2, notification: 3, triage: 4, evidence_gap: 5 }
-  return items.sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent) || rank[a.kind] - rank[b.kind] || (b.at ?? '').localeCompare(a.at ?? ''))
+  return items.sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent) || rank[a.kind] - rank[b.kind]
+    || (a.rank ?? Infinity) - (b.rank ?? Infinity) || (b.at ?? '').localeCompare(a.at ?? ''))
+}
+
+/** Open reviews in an architect's products and areas: the architect lens's review queue. */
+async function architectReviews(userId: string, architectOf: { productId: string; area: string | null }[]) {
+  const archProducts = [...new Set(architectOf.map((a) => a.productId))]
+  if (!archProducts.length) return []
+  const out: ReviewListRow[] = []
+  for (const r of await listOpenReviews(userId, { productIds: archProducts })) {
+    if (r.subjectType === 'spec') {
+      const spec = await db.query.specs.findFirst({ where: eq(specs.id, r.subjectId) })
+      const covers = architectOf.some((a) => a.productId === r.productId && (!a.area || a.area.toLowerCase() === (spec?.area ?? '').toLowerCase()))
+      if (!covers) continue
+    }
+    out.push(r)
+  }
+  return out
 }
 
 async function lensPanels(userId: string, productIds: string[], productName: Map<string, string>, ctx: {
@@ -272,13 +314,7 @@ async function lensPanels(userId: string, productIds: string[], productName: Map
   // Architect: open reviews in my area, coordination-heavy plans, specs linked to nothing.
   const archProducts = [...new Set(ctx.architectOf.map((a) => a.productId))]
   if (archProducts.length) {
-    const queue = await listOpenReviews(userId, { productIds: archProducts })
-    for (const r of queue) {
-      if (r.subjectType === 'spec') {
-        const spec = await db.query.specs.findFirst({ where: eq(specs.id, r.subjectId) })
-        const covers = ctx.architectOf.some((a) => a.productId === r.productId && (!a.area || a.area.toLowerCase() === (spec?.area ?? '').toLowerCase()))
-        if (!covers) continue
-      }
+    for (const r of await architectReviews(userId, ctx.architectOf)) {
       panels.reviewQueue.push({ id: r.id, subjectType: r.subjectType, subjectId: r.subjectId, title: r.subjectTitle, state: r.state,
         pending: r.participants.filter((p) => p.decision === 'pending' || p.outdated).length })
     }
@@ -330,4 +366,291 @@ async function lensPanels(userId: string, productIds: string[], productName: Map
     }
   }
   return panels
+}
+
+// ── Review queue ─────────────────────────────────────────────────────────────
+
+export type ReviewQueueRow = {
+  key: string
+  subjectType: 'spec' | 'code_plan'
+  subjectId: string
+  title: string
+  productId: string
+  product: string
+  section: ReviewSection
+  verb: string
+  reason: string
+  lenses: Lens[]
+  rank: number
+  why: string[]
+  effort: 'small' | 'medium' | 'large'
+  /** Set when this row travels with a plan and its specs (specs first, then the plan). */
+  bundleId: string | null
+  /** Other bundles that also include this spec; it is listed once, in bundleId. */
+  alsoInBundles: string[]
+  reviewId: string | null
+  reviewState: SubjectReviewState
+  requestedVia: 'user' | 'agent' | null
+  agentInvolved: boolean
+  version: number
+  deliveryState: DeliveryState
+  versionsBehind: number | null
+  required: boolean
+  dueAt: string | null
+  /** Other required reviewers whose approval the review still needs. */
+  waitingOn: string[]
+  canDecide: boolean
+  canRatify: boolean
+  workflowLevel: WorkflowLevel
+  agentDecisions: AgentDecisions
+  /** Why the agent can't record a decision here, when it can't. */
+  note?: string
+  url: string
+}
+
+type Candidate = {
+  subjectType: 'spec' | 'code_plan'
+  subjectId: string
+  productId: string
+  review: ReviewListRow | null
+  reason: string
+  lenses: Lens[]
+  staleApproval: boolean
+}
+
+const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low']
+
+/**
+ * Everything on the review side of My Work, ranked: open reviews waiting on
+ * the person (the same `review:<id>` items as Needs you), open reviews in
+ * their architect areas (the lens panel), approvals of theirs gone stale,
+ * and specs and plans under their responsibility that nobody has asked to
+ * have reviewed and no approval covers. Items with an open review are keyed
+ * `review:<id>`; the rest `spec:<id>` or `code_plan:<id>`.
+ */
+async function buildReviewQueue(userId: string, ctx: WorkContext, awaiting: ReviewListRow[]): Promise<ReviewQueueRow[]> {
+  const { productIds, productName, emProducts, architectOf, ownedAssetIds } = ctx
+  if (!productIds.length) return []
+  const today = new Date().toISOString().slice(0, 10)
+  const candidates = new Map<string, Candidate>()
+  const add = (c: Candidate) => { if (!candidates.has(`${c.subjectType}:${c.subjectId}`)) candidates.set(`${c.subjectType}:${c.subjectId}`, c) }
+
+  for (const r of awaiting) {
+    const me = r.participants.find((p) => p.userId === userId)!
+    const reason = me.reason === 'requested' ? 'reviewer' : me.reason
+    add({ subjectType: r.subjectType, subjectId: r.subjectId, productId: r.productId, review: r, reason, lenses: lensesForReviewReason(reason), staleApproval: false })
+  }
+  for (const r of await architectReviews(userId, architectOf)) {
+    const me = r.participants.find((p) => p.userId === userId)
+    // Already decided on the current content: nothing to do.
+    if (me && me.decision !== 'pending' && !me.outdated) continue
+    add({ subjectType: r.subjectType, subjectId: r.subjectId, productId: r.productId, review: r, reason: 'architect', lenses: ['architect'], staleApproval: false })
+  }
+
+  // Approvals I gave that the content has since outrun, with no review open on it now.
+  const stale = await db.select({ r: reviews, reason: reviewParticipants.reason }).from(reviewParticipants).innerJoin(reviews, eq(reviewParticipants.reviewId, reviews.id))
+    .where(and(eq(reviewParticipants.userId, userId), eq(reviewParticipants.decision, 'approved'), eq(reviews.state, 'stale'), inArray(reviews.productId, productIds)))
+  const staleSubjects = new Map<string, { r: typeof reviews.$inferSelect; reason: string }>()
+  for (const x of stale) staleSubjects.set(`${x.r.subjectType}:${x.r.subjectId}`, x)
+
+  // Live specs and plans under my responsibility, for unrequested items.
+  const liveSpecs = await db.select().from(specs).where(and(inArray(specs.productId, productIds), inArray(specs.status, ['draft', 'in_review', 'active'])))
+  const levels = new Map<string, WorkflowLevel>()
+  const levelOf = async (productId: string) => {
+    if (!levels.has(productId)) levels.set(productId, (await getWorkflowLevel(productId)).level)
+    return levels.get(productId)!
+  }
+  const livePlans = (await db.select().from(codePlans).where(and(inArray(codePlans.productId, productIds), inArray(codePlans.status, ['draft', 'active', 'completed']))))
+  // A completed plan nobody reviewed is only a catch-up item where reviews are expected.
+  const plans: typeof livePlans = []
+  for (const p of livePlans) if (p.status !== 'completed' || (await levelOf(p.productId)) !== 'open') plans.push(p)
+  const specIds = liveSpecs.map((x) => x.id)
+  const planIds = plans.map((x) => x.id)
+  const links = specIds.length ? await db.select().from(specLinks).where(inArray(specLinks.specId, specIds)) : []
+  const targetPlanIds = [...new Set([...planIds, ...links.filter((l) => l.targetType === 'code_plan').map((l) => l.targetId)])]
+  const [planTargets, itemLinks] = await Promise.all([
+    targetPlanIds.length ? db.select({ planId: codePlanAssets.codePlanId, assetId: codePlanAssets.assetId }).from(codePlanAssets).where(inArray(codePlanAssets.codePlanId, targetPlanIds)) : [],
+    db.select({ planId: workItemCodePlans.codePlanId, severity: workItems.severity, assetId: workItems.assetId, itemId: workItems.id })
+      .from(workItemCodePlans).innerJoin(workItems, eq(workItemCodePlans.workItemId, workItems.id)).where(inArray(workItems.productId, productIds)),
+  ])
+  const directItems = links.filter((l) => l.targetType === 'work_item').map((l) => l.targetId)
+  const itemRows = directItems.length ? await db.select({ id: workItems.id, severity: workItems.severity, assetId: workItems.assetId }).from(workItems).where(inArray(workItems.id, directItems)) : []
+  const assetsOfPlan = (planId: string) => planTargets.filter((t) => t.planId === planId).map((t) => t.assetId)
+  const assetsOfSpec = (specId: string) => {
+    const mine = links.filter((l) => l.specId === specId)
+    return [
+      ...mine.filter((l) => l.targetType === 'asset').map((l) => l.targetId),
+      ...mine.filter((l) => l.targetType === 'code_plan').flatMap((l) => assetsOfPlan(l.targetId)),
+      ...itemRows.filter((w) => mine.some((l) => l.targetType === 'work_item' && l.targetId === w.id) && w.assetId).map((w) => w.assetId!),
+    ]
+  }
+  const responsibleFor = (productId: string, assetIds: string[], area: string | null | undefined, isSpec: boolean): { reason: string; lenses: Lens[] } | null => {
+    if (assetIds.some((a) => ownedAssetIds.includes(a))) return { reason: 'code_owner', lenses: ['code_owner'] }
+    if (isSpec && architectOf.some((a) => a.productId === productId && (!a.area || a.area.toLowerCase() === (area ?? '').toLowerCase()))) return { reason: 'architect', lenses: ['architect'] }
+    if (emProducts.includes(productId)) return { reason: 'eng_manager', lenses: ['eng_manager'] }
+    return null
+  }
+  const [specInfo, planInfo] = await Promise.all([
+    subjectReviewInfo('spec', liveSpecs.map((x) => ({ id: x.id, version: x.version }))),
+    subjectReviewInfo('code_plan', plans.map((x) => ({ id: x.id, version: x.revision }))),
+  ])
+  for (const sp of liveSpecs) {
+    const info = specInfo.get(sp.id)!
+    if (info.openReview || info.approvedNow) continue
+    const staleMine = staleSubjects.get(`spec:${sp.id}`)
+    if (staleMine) { add({ subjectType: 'spec', subjectId: sp.id, productId: sp.productId, review: null, reason: 'approver', lenses: lensesForReviewReason(staleMine.reason), staleApproval: true }); continue }
+    // Nobody reviews their own work while someone else could.
+    if (sp.createdById === userId) continue
+    const why = responsibleFor(sp.productId, assetsOfSpec(sp.id), sp.area, true)
+    if (why) add({ subjectType: 'spec', subjectId: sp.id, productId: sp.productId, review: null, ...why, staleApproval: false })
+  }
+  for (const pl of plans) {
+    const info = planInfo.get(pl.id)!
+    if (info.openReview || info.approvedNow) continue
+    const staleMine = staleSubjects.get(`code_plan:${pl.id}`)
+    if (staleMine) { add({ subjectType: 'code_plan', subjectId: pl.id, productId: pl.productId, review: null, reason: 'approver', lenses: lensesForReviewReason(staleMine.reason), staleApproval: true }); continue }
+    if (pl.creatorId === userId || pl.ownerId === userId) continue
+    const why = responsibleFor(pl.productId, assetsOfPlan(pl.id), null, false)
+    if (why) add({ subjectType: 'code_plan', subjectId: pl.id, productId: pl.productId, review: null, ...why, staleApproval: false })
+  }
+  if (!candidates.size) return []
+
+  // Facts for every candidate, including reviewed subjects not in the live lists above.
+  const all = [...candidates.values()]
+  const cSpecIds = all.filter((c) => c.subjectType === 'spec').map((c) => c.subjectId)
+  const cPlanIds = all.filter((c) => c.subjectType === 'code_plan').map((c) => c.subjectId)
+  const [specRows, planRows] = await Promise.all([
+    cSpecIds.length ? db.select().from(specs).where(inArray(specs.id, cSpecIds)) : [],
+    cPlanIds.length ? db.select().from(codePlans).where(inArray(codePlans.id, cPlanIds)) : [],
+  ])
+  const [sInfo, pInfo, deliveries, planSpecLinks, notStarted] = await Promise.all([
+    subjectReviewInfo('spec', specRows.map((x) => ({ id: x.id, version: x.version }))),
+    subjectReviewInfo('code_plan', planRows.map((x) => ({ id: x.id, version: x.revision }))),
+    specDeliveries(cSpecIds),
+    cPlanIds.length ? db.select().from(specLinks).where(and(eq(specLinks.targetType, 'code_plan'), inArray(specLinks.targetId, cPlanIds))) : [],
+    cPlanIds.length ? db.select({ planId: tasksTable.codePlanId }).from(tasksTable).where(and(inArray(tasksTable.codePlanId, cPlanIds), eq(tasksTable.status, 'not_started'))) : [],
+  ])
+  const allSpecLinks = cSpecIds.length ? await db.select().from(specLinks).where(inArray(specLinks.specId, cSpecIds)) : []
+  const planSpecs = new Map<string, string[]>()
+  for (const l of planSpecLinks) if (l.relationshipType === 'creates' || l.relationshipType === 'revises') planSpecs.set(l.targetId, [...(planSpecs.get(l.targetId) ?? []), l.specId])
+  const settings = new Map<string, { level: WorkflowLevel; agentDecisions: AgentDecisions; canRatify: boolean; canWrite: boolean }>()
+  for (const productId of new Set(all.map((c) => c.productId))) {
+    const [level, agent, ratify, role] = await Promise.all([levelOf(productId), getAgentDecisions(productId), canRatify(userId, productId), getProductRole(userId, productId)])
+    settings.set(productId, { level, agentDecisions: agent.value, canRatify: ratify, canWrite: role === 'editor' || role === 'admin' })
+  }
+  const severityOf = (specId: string | null, planIds: string[]): Severity | null => {
+    const sev = [
+      ...(specId ? itemRows.filter((w) => allSpecLinks.some((l) => l.specId === specId && l.targetType === 'work_item' && l.targetId === w.id)).map((w) => w.severity) : []),
+      ...itemLinks.filter((w) => planIds.includes(w.planId)).map((w) => w.severity),
+    ] as Severity[]
+    return SEVERITIES.find((x) => sev.includes(x)) ?? null
+  }
+
+  const rows: (Omit<ReviewQueueRow, 'rank' | 'bundleId' | 'alsoInBundles'> & { score: number })[] = []
+  for (const c of all) {
+    const isSpec = c.subjectType === 'spec'
+    const spec = isSpec ? specRows.find((x) => x.id === c.subjectId) : undefined
+    const plan = !isSpec ? planRows.find((x) => x.id === c.subjectId) : undefined
+    if (!spec && !plan) continue
+    const info = (isSpec ? sInfo : pInfo).get(c.subjectId)!
+    const version = spec?.version ?? plan!.revision
+    const set = settings.get(c.productId)!
+    const r = c.review
+    const me = r?.participants.find((p) => p.userId === userId) ?? null
+    const anyRequired = !!r?.participants.some((p) => p.required)
+    const required = !!me && (me.required || !anyRequired)
+    const counted = r ? (anyRequired ? r.participants.filter((p) => p.required) : r.participants) : []
+    const othersWaiting = counted.filter((p) => p.userId !== userId && !(p.decision === 'approved' && !p.outdated))
+    const pending = !!me && (me.decision === 'pending' || me.outdated)
+    const lastDecision = required && pending && othersWaiting.length === 0
+    const delivery = isSpec ? deliveries.get(c.subjectId)!.deliveryState : planDeliveryState(plan!.status)
+    const pinned = isSpec ? deliveries.get(c.subjectId)!.pinnedVersion : null
+    const versionsBehind = pinned !== null && pinned < version ? version - pinned : pinned !== null ? 0 : null
+    const waitingTasks = notStarted.filter((t) => t.planId === c.subjectId).length
+    const gatedBlocks = set.level !== 'gated' || info.approvedNow ? 0
+      : isSpec ? (spec!.status === 'active' ? 0 : 1 + deliveries.get(c.subjectId)!.plans.draft + deliveries.get(c.subjectId)!.plans.active)
+        : plan!.status === 'draft' ? 1 + waitingTasks : plan!.status === 'active' ? waitingTasks : 0
+    const due = dueState(r?.dueAt ?? null, today)
+    const staleReview = c.staleApproval ? staleSubjects.get(`${c.subjectType}:${c.subjectId}`)!.r : null
+    const drift = me?.outdated && me.decidedAtVersion !== null ? version - me.decidedAtVersion
+      : staleReview?.approvedVersion ? version - staleReview.approvedVersion : versionsBehind ?? 0
+    const linkedPlanIds = isSpec ? allSpecLinks.filter((l) => l.specId === c.subjectId && l.targetType === 'code_plan').map((l) => l.targetId) : [c.subjectId]
+    const since = r?.requestedAt ? Date.parse(r.requestedAt) : (spec?.updatedAt ?? plan!.updatedAt).getTime()
+    const factors = {
+      blocks: required && pending ? gatedBlocks : 0, lastDecision, due, delivery, required: !r || required, drift,
+      severity: severityOf(isSpec ? c.subjectId : null, linkedPlanIds), ageDays: (Date.now() - since) / 86_400_000,
+    }
+    const section = sectionFor({
+      participant: !!me, required, pending, outdated: !!me?.outdated, staleApproval: c.staleApproval, lastDecision,
+      gatedBlocks, overdue: due === 'overdue', approvedNow: info.approvedNow, delivery, hasReview: !!r,
+    })
+    const authored = isSpec ? spec!.createdById === userId : plan!.creatorId === userId || plan!.ownerId === userId
+    const blocked = set.agentDecisions === 'blocked'
+    const canDecide = set.canWrite && !blocked && (r ? !!me : isSpec && !authored)
+    const verb = section === 'look_again' ? 'Look again'
+      : section === 'catch_up' ? (canDecide && set.canRatify ? 'Ratify' : r ? 'Review' : canDecide ? 'Approve' : 'Request review')
+        : section === 'unrequested' ? (canDecide ? 'Approve' : 'Request review') : 'Review'
+    const key = r ? `review:${r.id}` : `${c.subjectType}:${c.subjectId}`
+    rows.push({
+      key, subjectType: c.subjectType, subjectId: c.subjectId, title: spec?.title ?? plan!.title, productId: c.productId, product: productName.get(c.productId) ?? '',
+      section, verb, reason: c.reason, lenses: c.lenses, why: rankWhy(factors), score: rankScore(factors),
+      effort: effortOf({ bodyLength: (spec?.body ?? plan?.description ?? '').length, linkedSpecs: isSpec ? 0 : (planSpecs.get(c.subjectId) ?? []).length, versionsBehind }),
+      reviewId: r?.id ?? info.reviewId, reviewState: info.reviewState, requestedVia: r?.requestedVia ?? null, agentInvolved: r?.agentInvolved ?? info.agentInvolved,
+      // With no review yet, approving opens one with the person as a required reviewer.
+      version, deliveryState: delivery, versionsBehind, required: factors.required, dueAt: r?.dueAt ?? null, waitingOn: othersWaiting.map((p) => p.name),
+      canDecide, canRatify: set.canRatify, workflowLevel: set.level, agentDecisions: set.agentDecisions,
+      ...(blocked ? { note: AGENT_DECISIONS_BLOCKED } : {}),
+      url: `${isSpec ? '/specs' : '/plans'}/${c.subjectId}${r ? '#review' : ''}`,
+    })
+  }
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  return orderQueue(rows, planSpecs).map(({ score: _score, ...row }) => row)
+}
+
+export type ReviewQueueFilters = {
+  productId?: string
+  section?: ReviewSection
+  lens?: Lens
+  subjectType?: 'spec' | 'code_plan'
+  limit?: number
+  cursor?: string
+}
+
+const QUEUE_PAGE = 5
+const QUEUE_MAX = 25
+/** About one sitting's worth of reviews. */
+const PASS_SIZE = 12
+
+/**
+ * The review side of My Work for an agent. With no drill-down filter it
+ * returns a summary (section counts, the next few items, lenses, a suggested
+ * pass), never the whole queue; with section, lens, subjectType, limit or
+ * cursor it returns one page of rows in rank order.
+ */
+export async function getReviewQueue(userId: string, filters: ReviewQueueFilters = {}) {
+  const ctx = await workContext(userId, { productId: filters.productId })
+  const awaiting = ctx.productIds.length ? await listOpenReviews(userId, { productIds: ctx.productIds, awaitingUserId: userId }) : []
+  const queue = await buildReviewQueue(userId, ctx, awaiting)
+  const drill = filters.section || filters.lens || filters.subjectType || filters.limit || filters.cursor
+  if (drill) {
+    const rows = queue.filter((q) => (!filters.section || q.section === filters.section)
+      && (!filters.lens || q.lenses.includes(filters.lens)) && (!filters.subjectType || q.subjectType === filters.subjectType))
+    return paginate(rows, { limit: Math.min(filters.limit ?? QUEUE_PAGE, QUEUE_MAX), cursor: filters.cursor })
+  }
+  const sections = REVIEW_SECTIONS.map((section) => {
+    const rows = queue.filter((q) => q.section === section)
+    return { section, label: SECTION_LABELS[section], count: rows.length, top: rows[0]?.title ?? null }
+  })
+  let room = PASS_SIZE
+  const suggestedPass: { section: ReviewSection; count: number }[] = []
+  for (const s of sections) {
+    if (!s.count || room <= 0) continue
+    suggestedPass.push({ section: s.section, count: Math.min(s.count, room) })
+    room -= s.count
+  }
+  return {
+    total: queue.length,
+    totals: { spec: queue.filter((q) => q.subjectType === 'spec').length, code_plan: queue.filter((q) => q.subjectType === 'code_plan').length },
+    sections, next: queue.slice(0, QUEUE_PAGE), lenses: ctx.lenses, defaultLens: ctx.defaultLens, suggestedPass,
+  }
 }

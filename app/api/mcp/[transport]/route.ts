@@ -1,4 +1,6 @@
-import { createSpec, updateSpec, supersedeSpec, linkSpec, unlinkSpec, getSpec, listSpecs, listSpecRevisions, getSpecRevision, specInput, specUpdateInput, specUpdateFields, specTargetType, specRelationshipType } from '@/lib/db/specs'
+import { createSpec, updateSpec, supersedeSpec, linkSpec, unlinkSpec, getSpec, listSpecsWithReview, listSpecRevisions, getSpecRevision, specInput, specUpdateInput, specUpdateFields, specTargetType, specRelationshipType, SPEC_STATUSES, SUBJECT_REVIEW_STATES, DELIVERY_STATES } from '@/lib/db/specs'
+import type { ArtifactActor } from '@/lib/db/attribution'
+import { REVIEW_SECTIONS } from '@/lib/review-rank'
 import { createMcpHandler, withMcpAuth } from 'mcp-handler'
 import { z } from 'zod'
 import type { DeclineReason, TriageState } from '@/lib/db/schema.sqlite'
@@ -104,6 +106,20 @@ function uid(extra: ToolExtra): string {
   return userId
 }
 
+/**
+ * The key's owner acting through an agent, with the key that carried the
+ * call so the review path can record it. Never a client-supplied user.
+ */
+function agent(extra: ToolExtra): ArtifactActor {
+  const e = extra.authInfo?.extra ?? {}
+  const key = typeof e.keyId === 'string' ? { id: e.keyId, name: String(e.keyName ?? ''), prefix: String(e.keyPrefix ?? '') } : undefined
+  return { id: uid(extra), kind: 'agent', ...(key ? { key } : {}) }
+}
+
+function canWriteKey(extra: ToolExtra) {
+  return !!extra.authInfo?.scopes?.includes('write')
+}
+
 function requireWrite(extra: ToolExtra) {
   if (!extra.authInfo?.scopes?.includes('write')) {
     throw new Error('This API key is read-only — a key with write scope is required.')
@@ -136,7 +152,7 @@ const handler = createMcpHandler(
       async (data, extra) => { requireWrite(extra); return json(await createSpec(data, uid(extra), 'agent')) })
     server.tool('update_spec', 'Update a spec. Changing title or body creates a new version (its text is kept in history, and approvals of the old text go stale). Changing only status, specType or area saves in place without a new version, so activating an approved spec keeps its approval. Use expectedVersion to reject stale edits. Superseded specs are read-only; use supersede_spec for a changed approach.', {
       id: z.string(), ...specUpdateFields,
-    }, async ({ id, ...data }, extra) => { requireWrite(extra); return json(await updateSpec(id, specUpdateInput.parse(data), uid(extra), 'agent')) })
+    }, async ({ id, ...data }, extra) => { requireWrite(extra); return json(await updateSpec(id, specUpdateInput.parse(data), uid(extra), 'agent', agent(extra).key)) })
     server.tool('supersede_spec', 'Replace an approach: create a new draft at v1, preserve provenance and associations, and mark the old spec superseded. Delivery receipts stay on the old spec.', {
       oldId: z.string(), newBody: z.string().max(500_000), title: z.string().optional(),
     }, async ({ oldId, newBody, title }, extra) => { requireWrite(extra); return json(await supersedeSpec(oldId, newBody, title, uid(extra), 'agent')) })
@@ -201,37 +217,115 @@ const handler = createMcpHandler(
       const { resolveComment } = await import('@/lib/db/comments')
       return json(await resolveComment(id, resolved, { id: uid(extra), kind: 'agent' }))
     })
-    server.tool('request_review', "Open a review on a spec or plan's current version. Without reviewerEmails, reviewers are suggested from responsibilities (area architects and code owners for specs; target code owners and engineering managers for plans); a guided or gated workflow always adds them. In a gated product, specs and plans can't be activated, and plan tasks can't be started, until an approval covers the current version. Agents can request reviews and comment, but only people can approve. The note is rendered as markdown.", {
+    server.tool('request_review', "Open a review on a spec or plan's current version. Without reviewerEmails, reviewers are suggested from responsibilities (area architects and code owners for specs; target code owners and engineering managers for plans); a guided or gated workflow always adds them. In a gated product, specs and plans can't be activated, and plan tasks can't be started, until an approval covers the current version. The review is marked retroactive when its work is already in flight or delivered; a completed plan can be reviewed only with retroactive: true, by an org admin or the product's architect or engineering manager. Recorded as requested via agent, with the key used. The note is rendered as markdown.", {
       subjectType: z.enum(['spec', 'code_plan']), subjectId: z.string(),
       reviewerEmails: z.array(z.string()).max(20).optional(), note: z.string().max(2000).optional(), dueAt: z.string().optional(),
+      retroactive: z.boolean().optional().describe('Review work that already shipped (needed for a completed plan).'),
     }, async ({ reviewerEmails, ...data }, extra) => {
       requireWrite(extra)
       const userId = uid(extra)
       const { requestReview } = await import('@/lib/db/reviews')
       const reviewers = reviewerEmails ? await Promise.all(reviewerEmails.map(async (e) => ({ userId: await resolveAssigneeEmail(userId, e) }))) : undefined
-      return json(await requestReview({ ...data, reviewers }, { id: userId, kind: 'agent' }))
+      return json(await requestReview({ ...data, reviewers }, agent(extra)))
     })
-    server.tool('get_review', "A spec or plan's review status: the open review (reviewers, why they were asked, required flags, each decision and the version it was made on), earlier reviews, the last approved version and whether an approval still covers the current content.", {
+    server.tool('get_review', "A spec or plan's review status: the open review (reviewers, why they were asked, required flags, each decision, the version it was made on and how it was recorded: decidedVia user or agent, ratified with its note), every decision recorded (history), earlier reviews, the last approved version, whether an approval still covers the current content, suggested reviewers, and what the key owner may do (viewer.canDecide, viewer.canRatify).", {
       subjectType: z.enum(['spec', 'code_plan']), subjectId: z.string(),
     }, async ({ subjectType, subjectId }, extra) => {
       const { getReviewSummary } = await import('@/lib/db/reviews')
-      const { suggestions: _s, audience: _a, viewer: _v, ...summary } = await getReviewSummary(subjectType, subjectId, uid(extra))
-      return json(summary)
+      const { audience: _a, ...summary } = await getReviewSummary(subjectType, subjectId, uid(extra))
+      // Through this key: a read-only key, or a product that blocks agent decisions, can't decide.
+      const agentOk = canWriteKey(extra) && summary.agentDecisions === 'allowed'
+      return json({ ...summary, viewer: { ...summary.viewer, canDecide: summary.viewer.canDecide && agentOk, canRatify: summary.viewer.canRatify && agentOk } })
     })
-    server.tool('list_reviews', 'Open reviews visible to this key, optionally in one product, of one subject type, or only those waiting on the key owner.', {
+    server.tool('list_reviews', 'Open reviews visible to this key, optionally in one product, of one subject type, or only those waiting on the key owner. Each carries requestedVia, agentInvolved, retroactive and per-participant decidedVia/ratified.', {
       productId: z.string().optional(), subjectType: z.enum(['spec', 'code_plan']).optional(), awaitingMe: z.boolean().optional(),
     }, async ({ productId, subjectType, awaitingMe }, extra) => {
       const userId = uid(extra)
       const { listOpenReviews } = await import('@/lib/db/reviews')
       return json(await listOpenReviews(userId, { productIds: productId ? [productId] : undefined, subjectType, awaitingUserId: awaitingMe ? userId : undefined }))
     })
-    server.tool('list_specs', 'List visible specs, optionally filtered by product, exact target association, or open specType taxonomy. targetType and targetId must be supplied together. Returns { items, total, nextCursor }: compact rows without the body by default (fetch one with get_spec), or full rows with links via fields: "full". Pass nextCursor back as cursor for the next page.', {
+    server.tool('get_review_queue', "The key owner's review queue: the review side of My Work (same item keys, reasons, lenses and urls), across specs and code plans, ranked. Call with no arguments first: it returns a summary (sections with counts, the next 5 items, lenses, totals, and a suggestedPass for one sitting), never the whole queue. Then drill down with section, lens, productId, subjectType, limit (default 5, max 25) and cursor. Sections, first match wins: blocking (your required decision is the last thing holding up a gated activation or task start, or the review is overdue), look_again (content changed since you decided, or an approval you gave went stale), catch_up (work in flight or delivered with no approval: ratification candidates), requested, unrequested (no review yet, under your responsibility), optional. Rows carry rank, why (the reasons for the rank, to explain to the person), effort, bundleId (a plan and its queued specs travel together, specs first), deliveryState, versionsBehind (compare with get_spec_revision), waitingOn, canDecide and canRatify. Fetch a body with get_spec or get_code_plan only for the item being reviewed.", {
+      productId: z.string().optional(),
+      section: z.enum(REVIEW_SECTIONS).optional(),
+      lens: z.enum(['developer', 'code_owner', 'architect', 'eng_manager']).optional(),
+      subjectType: z.enum(['spec', 'code_plan']).optional(),
+      limit: z.number().int().min(1).max(25).optional(),
+      cursor: z.string().optional(),
+    }, async (filters, extra) => {
+      const { getReviewQueue } = await import('@/lib/db/my-work')
+      const result = await getReviewQueue(uid(extra), filters)
+      if (canWriteKey(extra)) return json(result)
+      // A read-only key can read the queue but not decide anything in it.
+      const readOnly = <T extends { canDecide: boolean; canRatify: boolean }>(rows: T[]) => rows.map((r) => ({ ...r, canDecide: false, canRatify: false, note: 'This API key is read-only; decisions need a key with write scope.' }))
+      return json('items' in result ? { ...result, items: readOnly(result.items) } : { ...result, next: readOnly(result.next) })
+    })
+    server.tool('decide_review', "Record the key owner's own decision on a review they are a reviewer on: approved, changes_requested (note required) or commented. Only record a decision the person has explicitly stated for this review; it is stored and shown as agent-recorded, with this key. expectedVersion is the version the person reviewed and is refused once the content has changed. ratified: true records an approval that was given outside CodePlans (org admins, the product's architects and engineering managers only) and needs ratificationNote: who approved, when and through what channel. Refused when the product blocks agent decisions.", {
+      reviewId: z.string(),
+      decision: z.enum(['approved', 'changes_requested', 'commented']),
+      expectedVersion: z.number().int().positive(),
+      note: z.string().max(2000).optional(),
+      ratified: z.boolean().optional(),
+      ratificationNote: z.string().max(2000).optional(),
+    }, async ({ reviewId, decision, expectedVersion, note, ratified, ratificationNote }, extra) => {
+      requireWrite(extra)
+      const actor = agent(extra)
+      const { decideReview } = await import('@/lib/db/reviews')
+      const { checkActivation } = await import('@/lib/db/workflow')
+      const result = await decideReview(reviewId, decision, note, actor, { expectedVersion, ratified, ratificationNote })
+      const { db } = await import('@/lib/db')
+      const review = await db.query.reviews.findFirst({ where: (r, { eq }) => eq(r.id, reviewId) })
+      const activation = review ? await checkActivation({ subjectType: review.subjectType as 'spec' | 'code_plan', subjectId: review.subjectId, transition: 'activate', actor }) : null
+      return json({ reviewId, ...result, canActivate: !!activation?.allowed && result.approvedNow, activationBlockedBy: activation && !activation.allowed ? activation.reasons : [] })
+    })
+    server.tool('approve_spec', "Approve one or more specs as the key owner in one call, and optionally activate them. Only include specs the person has explicitly approved. Each item names the version the person reviewed (expectedVersion); a changed spec is refused. With no open review, one is opened with the key owner as a required reviewer (marked retroactive when the work is in flight or delivered); in guided and gated products the suggested reviewers join it, so one approval doesn't bypass them. ratified: true (with ratificationNote: who approved, when, through what channel) records an approval given outside CodePlans; org admins, architects and engineering managers only. With activate: true, a spec whose review is now approved is activated through the normal activation check; one still waiting on other required reviewers is not. Results are per item (approved, alreadyApproved, activated, reviewState, retroactive, stillWaitingOn, error); one failing item does not undo the others. Safe to repeat. Every approval is stored and shown as agent-recorded.", {
+      items: z.array(z.object({
+        specId: z.string(), expectedVersion: z.number().int().positive(), note: z.string().max(2000).optional(),
+        ratified: z.boolean().optional(), ratificationNote: z.string().max(2000).optional(),
+      })).min(1).max(50),
+      activate: z.boolean().default(false),
+    }, async ({ items, activate }, extra) => {
+      requireWrite(extra)
+      const actor = agent(extra)
+      const { approveSpec } = await import('@/lib/db/reviews')
+      const results = []
+      for (const item of items) results.push(await approveSpec(item, actor, { activate }))
+      return json({ results })
+    })
+    server.tool('withdraw_review', 'Withdraw an open review (the requester, the author, the product\'s engineering managers or an org admin). Decisions so far stay in its history. Recorded as withdrawn via agent.', {
+      reviewId: z.string(),
+    }, async ({ reviewId }, extra) => {
+      requireWrite(extra)
+      const { withdrawReview } = await import('@/lib/db/reviews')
+      return json(await withdrawReview(reviewId, agent(extra)))
+    })
+    server.tool('add_reviewers', 'Add reviewers to an open review by email (same people as withdraw_review may). required defaults to what their responsibility suggests. Recorded as added via agent.', {
+      reviewId: z.string(), reviewers: z.array(z.object({ email: z.string(), required: z.boolean().optional() })).min(1).max(20),
+    }, async ({ reviewId, reviewers }, extra) => {
+      requireWrite(extra)
+      const userId = uid(extra)
+      const { addReviewers } = await import('@/lib/db/reviews')
+      const resolved = await Promise.all(reviewers.map(async (r) => ({ userId: await resolveAssigneeEmail(userId, r.email), required: r.required })))
+      return json(await addReviewers(reviewId, resolved, agent(extra)))
+    })
+    server.tool('remove_reviewer', "Take a reviewer off an open review by email. A review keeps at least one reviewer, and in a guided or gated product the reviewers a responsibility made required stay. Recorded in the audit log as removed via agent.", {
+      reviewId: z.string(), email: z.string(),
+    }, async ({ reviewId, email }, extra) => {
+      requireWrite(extra)
+      const userId = uid(extra)
+      const { removeReviewer } = await import('@/lib/db/reviews')
+      return json(await removeReviewer(reviewId, await resolveAssigneeEmail(userId, email), agent(extra)))
+    })
+    server.tool('list_specs', 'List visible specs, optionally filtered by product, exact target association, open specType taxonomy, status, reviewState, deliveryState, or needsApproval (current content not covered by an approval; superseded and archived excluded). targetType and targetId must be supplied together. Rows carry reviewState, reviewId (open or most recent review), agentInvolved, approvedNow, lastApprovedVersion, deliveryState (from plans linked with creates/revises: not_started, in_flight, delivered) and plans { draft, active, completed }. Returns { items, total, nextCursor }: compact rows without the body by default (fetch one with get_spec), or full rows with links via fields: "full". Pass nextCursor back as cursor for the next page. For a review sweep use get_review_queue.', {
       productId: z.string().optional(), targetType: specTargetType.optional(), targetId: z.string().optional(), specType: z.string().optional(),
+      status: z.array(z.enum(SPEC_STATUSES)).optional(),
+      reviewState: z.array(z.enum(SUBJECT_REVIEW_STATES)).optional(),
+      deliveryState: z.array(z.enum(DELIVERY_STATES)).optional(),
+      needsApproval: z.boolean().optional(),
       fields: z.enum(['compact', 'full']).default('compact'),
       limit: z.number().int().min(1).max(MAX_LIMIT).default(DEFAULT_LIMIT),
       cursor: z.string().optional(),
     }, async ({ fields, limit, cursor, ...filters }, extra) => {
-      const page = paginate(await listSpecs(uid(extra), filters), { limit, cursor })
+      const page = paginate(await listSpecsWithReview(uid(extra), filters), { limit, cursor })
       return json(fields === 'full' ? page : { ...page, items: page.items.map(compactSpec) })
     })
 
@@ -1271,7 +1365,7 @@ const authedHandler = withMcpAuth(
       token: token!,
       clientId: verified.userId,
       scopes: verified.scope === 'write' ? ['read', 'write'] : ['read'],
-      extra: { userId: verified.userId },
+      extra: { userId: verified.userId, keyId: verified.keyId, keyName: verified.keyName, keyPrefix: verified.keyPrefix },
     }
   },
   { required: true },
