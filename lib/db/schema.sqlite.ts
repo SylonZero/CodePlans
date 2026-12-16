@@ -40,7 +40,8 @@ export type ActorKind = 'user' | 'agent' | 'connector'
 export type ProductResponsibility = 'eng_manager' | 'architect' | 'contributor'
 export type CommentSubjectType = 'spec' | 'code_plan' | 'work_item' | 'release' | 'asset'
 export type CommentKind = 'comment' | 'suggestion' | 'question'
-export type CommentAnchor = { quote: string; prefix?: string; suffix?: string }
+/** A comment anchor: quoted spec text, or a section slug (from the spec's outline), or both. */
+export type CommentAnchor = { quote?: string; prefix?: string; suffix?: string; section?: string }
 export type ReviewSubjectType = 'spec' | 'code_plan'
 export type ReviewState = 'open' | 'changes_requested' | 'approved' | 'withdrawn' | 'stale'
 // 'self': the author reviews their own work because nobody else can see the product.

@@ -205,6 +205,24 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
     tool('get_spec_revision', 'Read a spec exactly as it was at a pinned version (for example the sourceSpecVersion on a capability). Returns an error when that version predates retained history.', {
       id: z.string(), version: z.number().int().positive(),
     }, async ({ id, version }, extra) => json((await getSpecRevision(id, version, uid(extra))) ?? { error: `Version ${version} of this spec was not retained` }))
+    tool('get_spec_outline', "A spec's section outline: each heading with its level, a stable slug, its line count and open-comment count. Walk a spec section by section with it, reading each with get_spec_section. Optionally pin a retained version.", {
+      id: z.string(), version: z.number().int().positive().optional(),
+    }, async ({ id, version }, extra) => {
+      const { getSpecOutline } = await import('@/lib/db/spec-diff')
+      return json(await getSpecOutline(id, uid(extra), version))
+    })
+    tool('get_spec_section', "One section of a spec, by slug from get_spec_outline: its text through its subsections (ending at the next heading of the same or a higher level) and the open comment threads anchored to it. Optionally pin a retained version.", {
+      id: z.string(), slug: z.string(), version: z.number().int().positive().optional(),
+    }, async ({ id, slug, version }, extra) => {
+      const { getSpecSection } = await import('@/lib/db/spec-diff')
+      return json(await getSpecSection(id, uid(extra), slug, version))
+    })
+    tool('diff_spec', "What changed in a spec between two versions: a section summary first (sections added, removed, changed or unchanged by heading, with line counts), then the added and removed lines per changed section, capped. toVersion defaults to the current version; fromVersion defaults to the last version this key owner approved, else the last version they decided on. Answers 'what changed since I approved this?' in one call.", {
+      id: z.string(), fromVersion: z.number().int().positive().optional(), toVersion: z.number().int().positive().optional(),
+    }, async ({ id, fromVersion, toVersion }, extra) => {
+      const { diffSpec } = await import('@/lib/db/spec-diff')
+      return json(await diffSpec(id, uid(extra), { fromVersion, toVersion }))
+    })
     // ── My Work & notifications ────────────────────────────────────────────
     tool('get_my_work', "What's waiting on the key owner, in the same bands as the My Work page: needsYou (each item has a verb, a reason it is theirs, and a url; review items also carry the review queue's section and rank, so get_my_work and get_review_queue agree), inFlight (tasks grouped by plan with the plan's specs, approval state and PR status; plans they own; specs they're writing) and watching. Start a session here. Optionally scope to one product; lens panels for their responsibilities are included.", {
       productId: z.string().optional(),
@@ -235,10 +253,10 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       const { listComments } = await import('@/lib/db/comments')
       return json(await listComments(subjectType, subjectId, uid(extra)))
     })
-    tool('add_comment', 'Comment on a spec, plan, work item, release or asset, or reply to a thread (parentId). Use kind question/suggestion when it fits, anchor.quote to point at exact spec text, and mentionEmails to notify workspace members. The body is rendered as GitHub-flavoured markdown (headings, lists, bold, code, tables; no raw HTML). Comments are marked as agent-authored.', {
+    tool('add_comment', 'Comment on a spec, plan, work item, release or asset, or reply to a thread (parentId). Use kind question/suggestion when it fits, anchor.quote to point at exact spec text, anchor.section (a slug from get_spec_outline) to anchor to a whole spec section, and mentionEmails to notify workspace members. The body is rendered as GitHub-flavoured markdown (headings, lists, bold, code, tables; no raw HTML). Comments are marked as agent-authored.', {
       subjectType: z.enum(['spec', 'code_plan', 'work_item', 'release', 'asset']), subjectId: z.string(),
       body: z.string().min(1).max(10_000), parentId: z.string().optional(), kind: z.enum(['comment', 'question', 'suggestion']).optional(),
-      anchor: z.object({ quote: z.string().min(1).max(1000) }).optional(), mentionEmails: z.array(z.string()).max(20).optional(),
+      anchor: z.object({ quote: z.string().min(1).max(1000).optional(), section: z.string().min(1).max(200).optional() }).optional(), mentionEmails: z.array(z.string()).max(20).optional(),
     }, async ({ mentionEmails, ...data }, extra) => {
       requireActingKey(extra)
       const userId = uid(extra)

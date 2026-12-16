@@ -8,14 +8,17 @@ import { ForbiddenError, NOT_ACCESSIBLE_MESSAGE, getProductRole, isOrgAdmin } fr
 import { logAudit } from './audit'
 import type { ArtifactActor } from './attribution'
 import type { CommentAnchor, CommentKind, CommentSubjectType, SyncEntityType } from './schema.sqlite'
+import { parseSpecSections } from '@/lib/spec-sections'
 
 export const commentSubjectType = z.enum(['spec', 'code_plan', 'work_item', 'release', 'asset'])
 export const commentKind = z.enum(['comment', 'suggestion', 'question'])
 export const commentAnchorInput = z.object({
-  quote: z.string().trim().min(1).max(1000),
+  quote: z.string().trim().min(1).max(1000).optional(),
   prefix: z.string().max(200).optional(),
   suffix: z.string().max(200).optional(),
-})
+  // A section slug from the spec's outline, for anchoring to a whole section.
+  section: z.string().trim().min(1).max(200).optional(),
+}).refine((a) => a.quote !== undefined || a.section !== undefined, { message: 'An anchor needs a quote or a section slug' })
 export const commentInput = z.object({
   subjectType: commentSubjectType,
   subjectId: z.string().min(1),
@@ -176,13 +179,21 @@ export type CommentView = {
 export type CommentThread = CommentView & { replies: CommentView[] }
 
 /**
- * An anchor still holds while its quoted text appears in the current body;
+ * An anchor still holds while its quoted text appears in the current body
+ * (and, for a section anchor, while that slug is still a heading in it);
  * otherwise the remark is shown as outdated at the version it was written on.
+ * `rawBody` is the unstripped markdown, needed to read headings: section
+ * anchors are matched against the real body, quote anchors against rendered prose.
  */
-export function anchorStatus(anchor: CommentAnchor | null, currentBody: string | null): AnchorStatus {
+export function anchorStatus(anchor: CommentAnchor | null, currentBody: string | null, rawBody?: string | null): AnchorStatus {
   if (!anchor) return null
   if (currentBody === null) return 'anchored'
-  return normalize(currentBody).includes(normalize(anchor.quote)) ? 'anchored' : 'outdated'
+  if (anchor.section !== undefined) {
+    const source = rawBody ?? currentBody
+    if (!parseSpecSections(source).some((s) => s.slug === anchor.section)) return 'outdated'
+  }
+  if (anchor.quote !== undefined && !normalize(currentBody).includes(normalize(anchor.quote))) return 'outdated'
+  return 'anchored'
 }
 
 function normalize(text: string) {
@@ -212,7 +223,7 @@ export async function listComments(subjectType: CommentSubjectType, subjectId: s
     authorType: (r.authorType as 'user' | 'agent') ?? 'user',
     subjectVersion: r.subjectVersion,
     anchor: r.anchor ?? null,
-    anchorStatus: anchorStatus(r.anchor ?? null, plainBody),
+    anchorStatus: anchorStatus(r.anchor ?? null, plainBody, subject.body),
     reviewId: r.reviewId,
     resolvedAt: r.resolvedAt?.toISOString() ?? null,
     resolvedByName: r.resolvedById ? names.get(r.resolvedById) ?? null : null,

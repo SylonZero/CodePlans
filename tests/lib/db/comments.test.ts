@@ -83,6 +83,17 @@ describe('anchorStatus', () => {
     expect(anchorStatus(null, 'x')).toBeNull()
     expect(anchorStatus({ quote: 'gone' }, 'x')).toBe('outdated')
   })
+
+  it('keeps a section anchor while its slug is still a heading, matched against the raw markdown', () => {
+    const raw = '# Title\n\n## Auth\nSome **bold** text.\n\n## Goals\n- One'
+    // The plain body has its markdown syntax stripped, including the heading marks.
+    const plain = raw.replace(/[*_`#>|~[\]]/g, '')
+    expect(anchorStatus({ section: 'auth' }, plain, raw)).toBe('anchored')
+    expect(anchorStatus({ section: 'rollout' }, plain, raw)).toBe('outdated')
+    // A quote inside a section still has to match too.
+    expect(anchorStatus({ section: 'auth', quote: 'Some bold text.' }, plain, raw)).toBe('anchored')
+    expect(anchorStatus({ section: 'auth', quote: 'gone' }, plain, raw)).toBe('outdated')
+  })
 })
 
 async function workItemId() {
