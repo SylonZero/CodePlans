@@ -92,6 +92,7 @@ export function ApiKeysPanel({ keys }: { keys: ApiKeyRow[] }) {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="read">Read-only</SelectItem>
+              <SelectItem value="review">Review only</SelectItem>
               <SelectItem value="write">Read + write</SelectItem>
             </SelectContent>
           </Select>
@@ -100,6 +101,11 @@ export function ApiKeysPanel({ keys }: { keys: ApiKeyRow[] }) {
             Create Key
           </Button>
         </div>
+        {scope === 'review' && (
+          <p className="text-xs text-muted-foreground">
+            For voice and chat assistants: read, decide on your reviews, comment. Can&apos;t change or delete work.
+          </p>
+        )}
 
         {minted && (
           <div className="rounded-md border border-warning/40 bg-warning/10 p-3 space-y-2">

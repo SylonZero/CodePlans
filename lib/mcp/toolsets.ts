@@ -1,0 +1,50 @@
+/**
+ * Named toolsets: what a client *sees* registered. A key's scope
+ * (lib/mcp/tool-scopes.ts) limits what it can *do*; the two are independent —
+ * a review key on the full path still gets only review-scope actions.
+ */
+export type Toolset = 'full' | 'voice'
+
+/**
+ * The voice toolset, for a small local model driving a spoken review session.
+ * Forward-declared: tools that are still being built (get_spec_outline,
+ * get_spec_section, diff_spec, snooze_notifications, defer_review_item) are
+ * listed already and join the voice set as they ship.
+ */
+export const VOICE_TOOLS: readonly string[] = [
+  'get_my_work',
+  'get_review_queue',
+  'get_review',
+  'get_spec',
+  'get_spec_outline',
+  'get_spec_section',
+  'diff_spec',
+  'get_code_plan',
+  'list_comments',
+  'add_comment',
+  'resolve_comment',
+  'decide_review',
+  'approve_spec',
+  'list_notifications',
+  'mark_notifications_done',
+  'snooze_notifications',
+  'defer_review_item',
+  'search',
+]
+
+/** Server instructions sent on initialize, one per toolset. */
+export const TOOLSET_INSTRUCTIONS: Record<Toolset, string> = {
+  voice: [
+    'You run a spoken review session for one person over their CodePlans work.',
+    'Start a session with get_review_queue (no arguments) or get_my_work.',
+    'Fetch a body (get_spec, get_code_plan) only for the item under review.',
+    'Never record a decision or comment the person has not stated in this session.',
+    'Always pass expectedVersion when deciding on a review or approving a spec.',
+  ].join(' '),
+  full: [
+    'You act as this API key owner, on their CodePlans workspace.',
+    'Start with get_my_work or get_review_queue. Prefer compact lists (list_work_items, list_code_plans, list_specs) before fetching single records, and use search when you only have a name.',
+    'Fetch bodies only for the item you are working on.',
+    'Record a decision only when the person has explicitly stated it, and pass expectedVersion when you do.',
+  ].join(' '),
+}
