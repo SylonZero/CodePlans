@@ -287,6 +287,8 @@ export type DecideOptions = {
   ratified?: boolean
   /** Who approved, when, and through what channel. Required with `ratified`. */
   ratificationNote?: string
+  /** How the decision was given: free text, documented values voice, chat, cli, ide. */
+  channel?: string
 }
 
 /**
@@ -322,23 +324,24 @@ export async function decideReview(reviewId: string, decision: z.input<typeof re
   assertExpectedVersion(opts.expectedVersion, v)
   const version = v?.version ?? null
   const key = viaKeyColumns(actor)
+  const channel = opts.channel?.trim().slice(0, 40) || null
   const ratified = !!opts.ratified
   const decidedAt = new Date()
   await db.transaction(async (tx) => {
     await tx.update(reviewParticipants).set({
       decision: choice, decidedAt, decidedAtVersion: version,
-      decidedVia: via, decidedViaKeyId: key.id, decidedViaKeyName: key.name, decidedViaKeyPrefix: key.prefix, ratified, ratificationNote,
+      decidedVia: via, decidedViaKeyId: key.id, decidedViaKeyName: key.name, decidedViaKeyPrefix: key.prefix, decidedViaChannel: channel, ratified, ratificationNote,
     }).where(eq(reviewParticipants.id, participant.id))
     // History keeps every decision as it arrived; the participant row only holds the latest.
     await tx.insert(reviewDecisions).values({
       reviewId, participantId: participant.id, userId: actor.id, decision: choice, note: note?.trim() || null, version,
-      via, viaKeyId: key.id, viaKeyName: key.name, viaKeyPrefix: key.prefix, ratified, ratificationNote, createdAt: decidedAt,
+      via, viaKeyId: key.id, viaKeyName: key.name, viaKeyPrefix: key.prefix, viaChannel: channel, ratified, ratificationNote, createdAt: decidedAt,
     })
   })
   if (note?.trim()) {
     await db.insert(comments).values({
       productId: review.productId, subjectType: review.subjectType, subjectId: review.subjectId, subjectVersion: version,
-      reviewId, body: note.trim(), kind: 'comment', authorId: actor.id, authorType: via,
+      reviewId, body: note.trim(), kind: 'comment', authorId: actor.id, authorType: via, channel,
     })
   }
   const state = await recomputeReview(reviewId)
@@ -382,7 +385,7 @@ export type ApproveResult = {
  * Activation goes through the normal activation check, so a gated product
  * still waits on every required reviewer.
  */
-export async function approveSpec(input: z.input<typeof approveItemInput>, actor: ArtifactActor, opts: { activate?: boolean } = {}): Promise<ApproveResult> {
+export async function approveSpec(input: z.input<typeof approveItemInput>, actor: ArtifactActor, opts: { activate?: boolean; channel?: string } = {}): Promise<ApproveResult> {
   const out: ApproveResult = { specId: input.specId, approved: false, alreadyApproved: false, activated: false, status: null, reviewId: null, reviewState: null, retroactive: false, stillWaitingOn: [], error: null }
   try {
     const item = approveItemInput.parse(input)
@@ -406,7 +409,7 @@ export async function approveSpec(input: z.input<typeof approveItemInput>, actor
       review ??= await requestReview({ subjectType: 'spec', subjectId: spec.id }, actor, { asReviewer: true })
       const me = await db.query.reviewParticipants.findFirst({ where: and(eq(reviewParticipants.reviewId, review.id), eq(reviewParticipants.userId, actor.id)) })
       if (me?.decision === 'approved' && decisionIsCurrent(me.decidedAtVersion, v)) out.alreadyApproved = true
-      else await decideReview(review.id, 'approved', item.note, actor, { expectedVersion: item.expectedVersion, ratified: item.ratified, ratificationNote: item.ratificationNote })
+      else await decideReview(review.id, 'approved', item.note, actor, { expectedVersion: item.expectedVersion, ratified: item.ratified, ratificationNote: item.ratificationNote, channel: opts.channel })
       out.approved = true
     }
     const latest = review
@@ -514,6 +517,8 @@ export type ParticipantView = {
   /** The API key's name and prefix, copied when an agent recorded it. */
   decidedViaKeyName: string | null
   decidedViaKeyPrefix: string | null
+  /** How the current decision was given: voice, chat, cli, ide, or null when not recorded. */
+  decidedViaChannel: string | null
   ratified: boolean
   ratificationNote: string | null
   addedVia: ReviewVia | null
@@ -530,6 +535,8 @@ export type DecisionView = {
   via: ReviewVia
   viaKeyName: string | null
   viaKeyPrefix: string | null
+  /** How the decision was given: voice, chat, cli, ide, or null when not recorded. */
+  viaChannel: string | null
   ratified: boolean
   ratificationNote: string | null
   decidedAt: string
@@ -582,7 +589,7 @@ async function toViews(rows: (typeof reviews.$inferSelect)[], currentVersion: (r
         decidedAt: p.decidedAt?.toISOString() ?? null, decidedAtVersion: p.decidedAtVersion,
         outdated: p.decision !== 'pending' && OPEN_STATES.includes(r.state as ReviewState) && version !== null && !decisionIsCurrent(p.decidedAtVersion, version),
         decidedVia: p.decision === 'pending' ? null : (p.decidedVia as ReviewVia | null) ?? 'user',
-        decidedViaKeyName: p.decidedViaKeyName, decidedViaKeyPrefix: p.decidedViaKeyPrefix,
+        decidedViaKeyName: p.decidedViaKeyName, decidedViaKeyPrefix: p.decidedViaKeyPrefix, decidedViaChannel: p.decidedViaChannel ?? null,
         ratified: p.ratified, ratificationNote: p.ratificationNote, addedVia: p.addedVia as ReviewVia | null,
       }))
       .sort((a, b) => Number(b.required) - Number(a.required) || a.name.localeCompare(b.name))
@@ -598,7 +605,7 @@ async function toViews(rows: (typeof reviews.$inferSelect)[], currentVersion: (r
       participants,
       decisions: history.filter((x) => x.d.reviewId === r.id).map(({ d, name }) => ({
         id: d.id, userId: d.userId, name: name ?? 'Former member', decision: d.decision as ReviewDecision, note: d.note, version: d.version,
-        via: d.via as ReviewVia, viaKeyName: d.viaKeyName, viaKeyPrefix: d.viaKeyPrefix, ratified: d.ratified, ratificationNote: d.ratificationNote,
+        via: d.via as ReviewVia, viaKeyName: d.viaKeyName, viaKeyPrefix: d.viaKeyPrefix, viaChannel: d.viaChannel ?? null, ratified: d.ratified, ratificationNote: d.ratificationNote,
         decidedAt: d.createdAt.toISOString(),
       })),
     }

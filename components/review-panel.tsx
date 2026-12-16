@@ -47,10 +47,11 @@ export function ApprovedChip({ approval, className }: { approval: ReviewSummary[
   </Badge>
 }
 
-/** How a decision arrived: badges for agent-recorded and ratified ones, nothing for a click in the app. */
-function Provenance({ via, keyName, at, ratified, note }: { via: 'user' | 'agent' | null; keyName: string | null; at: string | null; ratified: boolean; note: string | null }) {
+/** How a decision arrived: badges for agent-recorded and ratified ones, and the channel it came through when recorded. */
+function Provenance({ via, keyName, at, channel, ratified, note }: { via: 'user' | 'agent' | null; keyName: string | null; at: string | null; channel?: string | null; ratified: boolean; note: string | null }) {
   return <>
     {via === 'agent' && <AgentBadge keyName={keyName} at={at} />}
+    {channel && <span className="text-[10px] text-muted-foreground">via {channel}</span>}
     {ratified && <RatifiedBadge note={note} />}
   </>
 }
@@ -66,7 +67,7 @@ function DecisionHistory({ decisions }: { decisions: DecisionView[] }) {
       {decisions.map((d) => <li key={d.id} className="flex flex-wrap items-center gap-2">
         <span className="font-medium">{d.name}</span>
         <span className="text-muted-foreground">{DECISION_WORDS[d.decision]}{d.version ? ` v${d.version}` : ''} · {timeAgo(d.decidedAt)}{d.via === 'user' ? ' · in the app' : ''}</span>
-        <Provenance via={d.via} keyName={d.viaKeyName} at={d.decidedAt} ratified={d.ratified} note={d.ratificationNote} />
+        <Provenance via={d.via} keyName={d.viaKeyName} at={d.decidedAt} channel={d.viaChannel} ratified={d.ratified} note={d.ratificationNote} />
         {d.ratified && d.ratificationNote && <span className="w-full pl-1 text-xs text-muted-foreground">Ratification note: {d.ratificationNote}</span>}
       </li>)}
     </ul>
@@ -125,7 +126,7 @@ function CurrentReview({ review, summary, currentUserId, path }: { review: Revie
         <Badge variant="outline" className="h-5 px-1.5 text-[10px]">{REASON_LABELS[p.reason]}</Badge>
         {p.required && <span className="text-[10px] uppercase tracking-wide text-muted-foreground">required</span>}
         <span className="ml-auto flex items-center gap-1.5">
-          {p.decision !== 'pending' && !p.outdated && <Provenance via={p.decidedVia} keyName={p.decidedViaKeyName} at={p.decidedAt} ratified={p.ratified} note={p.ratificationNote} />}
+          {p.decision !== 'pending' && !p.outdated && <Provenance via={p.decidedVia} keyName={p.decidedViaKeyName} at={p.decidedAt} channel={p.decidedViaChannel} ratified={p.ratified} note={p.ratificationNote} />}
           <Decision p={p} />
         </span>
         {summary.viewer.canManage && p.decision === 'pending' && removable(p) && <button type="button" aria-label={`Remove ${p.name}`} disabled={pending}

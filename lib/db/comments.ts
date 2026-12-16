@@ -27,6 +27,8 @@ export const commentInput = z.object({
   anchor: commentAnchorInput.optional(),
   kind: commentKind.default('comment'),
   mentions: z.array(z.string()).max(50).default([]),
+  // How the comment was given: free text, documented values voice, chat, cli, ide.
+  channel: z.string().trim().max(40).optional(),
 })
 
 export type CommentSubject = { productId: string; version: number | null; body: string | null; title: string }
@@ -109,6 +111,7 @@ export async function addComment(input: z.input<typeof commentInput>, actor: Art
       kind: data.kind,
       authorId: actor.id,
       authorType: actor.kind ?? 'user',
+      channel: data.channel ?? null,
     }).returning()
     if (mentions.length) await tx.insert(commentMentions).values(mentions.map((userId) => ({ commentId: created.id, userId })))
     return created
@@ -164,6 +167,8 @@ export type CommentView = {
   authorId: string | null
   authorName: string | null
   authorType: 'user' | 'agent'
+  /** How the comment was given: voice, chat, cli, ide, or null when not recorded. */
+  channel: string | null
   subjectVersion: number | null
   anchor: CommentAnchor | null
   anchorStatus: AnchorStatus
@@ -221,6 +226,7 @@ export async function listComments(subjectType: CommentSubjectType, subjectId: s
     authorId: r.authorId,
     authorName: r.authorId ? names.get(r.authorId) ?? null : null,
     authorType: (r.authorType as 'user' | 'agent') ?? 'user',
+    channel: r.channel ?? null,
     subjectVersion: r.subjectVersion,
     anchor: r.anchor ?? null,
     anchorStatus: anchorStatus(r.anchor ?? null, plainBody, subject.body),

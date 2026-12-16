@@ -29,6 +29,8 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
   get_my_work: 'read',
   list_notifications: 'read',
   mark_notifications_done: 'review',
+  snooze_notifications: 'review',
+  defer_review_item: 'review',
   list_comments: 'read',
   add_comment: 'review',
   resolve_comment: 'review',

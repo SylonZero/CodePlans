@@ -158,8 +158,9 @@ async function intake(fn: () => Promise<unknown>) {
   }
 }
 
+/** Compact JSON: no indentation, so responses spend fewer tokens. */
 function json(data: unknown) {
-  return { content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] }
+  return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] }
 }
 
 
@@ -224,18 +225,26 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       return json(await diffSpec(id, uid(extra), { fromVersion, toVersion }))
     })
     // ── My Work & notifications ────────────────────────────────────────────
-    tool('get_my_work', "What's waiting on the key owner, in the same bands as the My Work page: needsYou (each item has a verb, a reason it is theirs, and a url; review items also carry the review queue's section and rank, so get_my_work and get_review_queue agree), inFlight (tasks grouped by plan with the plan's specs, approval state and PR status; plans they own; specs they're writing) and watching. Start a session here. Optionally scope to one product; lens panels for their responsibilities are included.", {
+    tool('get_my_work', "What's waiting on the key owner, in the same bands as the My Work page: needsYou (each item has a verb, a reason it is theirs, a url and a speakable headline; review items also carry the review queue's section and rank, so get_my_work and get_review_queue agree), inFlight (tasks grouped by plan with the plan's specs, approval state and PR status; plans they own; specs they're writing) and watching. Start a session here. Optionally scope to one product; lens panels for their responsibilities are included. With `since` (an ISO timestamp, e.g. the checkedAt returned last session), rows in needsYou and watching are marked isNew or isChanged relative to it; every response carries checkedAt to pass back next time.", {
       productId: z.string().optional(),
-    }, async ({ productId }, extra) => {
+      since: z.string().optional().describe('ISO timestamp: mark rows new or changed since it.'),
+    }, async ({ productId, since }, extra) => {
       const { getMyWork } = await import('@/lib/db/my-work')
-      return json(await getMyWork(uid(extra), { productId }))
+      return json(await getMyWork(uid(extra), { productId, since }))
     })
-    tool('list_notifications', "The key owner's notifications, newest first (not done, not snoozed), with the reason each was sent.", {
+    tool('list_notifications', "The key owner's notifications, newest first (not done, not snoozed), with the reason each was sent. With `since` (an ISO timestamp), only notifications created after it. Returns { notifications, checkedAt }; pass checkedAt back as since next session.", {
       limit: z.number().int().min(1).max(100).default(30),
-    }, async ({ limit }, extra) => {
+      since: z.string().optional().describe('ISO timestamp: only notifications created after it.'),
+    }, async ({ limit, since }, extra) => {
       const { listNotifications } = await import('@/lib/db/notifications')
-      return json((await listNotifications(uid(extra), { limit })).map(({ id, eventType, title, summary, url, reason, readAt, createdAt, subjectType, subjectId }) =>
-        ({ id, eventType, title, summary, url, reason, read: !!readAt, createdAt, subjectType, subjectId })))
+      let sinceDate: Date | undefined
+      if (since !== undefined) {
+        sinceDate = new Date(since)
+        if (Number.isNaN(sinceDate.getTime())) throw new Error('since must be an ISO timestamp, e.g. 2026-12-16T08:00:00Z')
+      }
+      const notifications = (await listNotifications(uid(extra), { limit, since: sinceDate })).map(({ id, eventType, title, summary, url, reason, readAt, createdAt, subjectType, subjectId }) =>
+        ({ id, eventType, title, summary, url, reason, read: !!readAt, createdAt, subjectType, subjectId }))
+      return json({ notifications, checkedAt: new Date().toISOString() })
     })
     tool('mark_notifications_done', 'Mark notifications done once handled (they leave My Work and the bell).', {
       ids: z.array(z.string()).min(1).max(100),
@@ -244,6 +253,18 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       const { markDone } = await import('@/lib/db/notifications')
       await markDone(uid(extra), ids)
       return json({ done: ids.length })
+    })
+    tool('snooze_notifications', 'Snooze notifications until an ISO date or timestamp: they leave My Work and the bell, and come back when it passes.', {
+      ids: z.array(z.string()).min(1).max(100),
+      until: z.string().describe('ISO date or timestamp, in the future.'),
+    }, async ({ ids, until }, extra) => {
+      requireActingKey(extra)
+      const at = new Date(until)
+      if (Number.isNaN(at.getTime())) throw new Error('until must be an ISO date or timestamp, e.g. 2026-12-17')
+      if (at.getTime() <= Date.now()) throw new Error('until must be in the future')
+      const { snooze } = await import('@/lib/db/notifications')
+      await snooze(uid(extra), ids, at)
+      return json({ snoozed: ids.length, until: at.toISOString() })
     })
 
     // ── Comments & reviews ─────────────────────────────────────────────────
@@ -257,6 +278,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       subjectType: z.enum(['spec', 'code_plan', 'work_item', 'release', 'asset']), subjectId: z.string(),
       body: z.string().min(1).max(10_000), parentId: z.string().optional(), kind: z.enum(['comment', 'question', 'suggestion']).optional(),
       anchor: z.object({ quote: z.string().min(1).max(1000).optional(), section: z.string().min(1).max(200).optional() }).optional(), mentionEmails: z.array(z.string()).max(20).optional(),
+      channel: z.string().max(40).optional().describe('How the comment was given: voice, chat, cli or ide.'),
     }, async ({ mentionEmails, ...data }, extra) => {
       requireActingKey(extra)
       const userId = uid(extra)
@@ -355,6 +377,15 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       const readOnly = <T extends { canDecide: boolean; canRatify: boolean }>(rows: T[]) => rows.map((r) => ({ ...r, canDecide: false, canRatify: false, note: 'This API key is read-only; decisions need a key with write scope.' }))
       return json('items' in result ? { ...result, items: readOnly(result.items) } : { ...result, next: readOnly(result.next) })
     })
+    tool('defer_review_item', "Defer one of the key owner's queued reviews until an ISO date or until the subject's content changes (or both): it leaves their queue and suggestedPass, and comes back when the time passes or the content changes. Per person; the review itself is untouched. Pass the reviewId from a queue row.", {
+      reviewId: z.string(),
+      until: z.string().optional().describe('ISO date or timestamp, in the future.'),
+      untilChanged: z.boolean().optional().describe('Come back when the subject content changes.'),
+    }, async ({ reviewId, until, untilChanged }, extra) => {
+      requireActingKey(extra)
+      const { deferReview } = await import('@/lib/db/deferrals')
+      return json(await deferReview(uid(extra), reviewId, { until, untilChanged }))
+    })
     tool('decide_review', "Record the key owner's own decision on a review they are a reviewer on: approved, changes_requested (note required) or commented. Only record a decision the person has explicitly stated for this review; it is stored and shown as agent-recorded, with this key. expectedVersion is the version the person reviewed and is refused once the content has changed. ratified: true records an approval that was given outside CodePlans (org admins, the product's architects and engineering managers only) and needs ratificationNote: who approved, when and through what channel. Refused when the product blocks agent decisions.", {
       reviewId: z.string(),
       decision: z.enum(['approved', 'changes_requested', 'commented']),
@@ -362,7 +393,8 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       note: z.string().max(2000).optional(),
       ratified: z.boolean().optional(),
       ratificationNote: z.string().max(2000).optional(),
-    }, async ({ reviewId, decision, expectedVersion, note, ratified, ratificationNote }, extra) => {
+      channel: z.string().max(40).optional().describe('How the decision was given: voice, chat, cli or ide.'),
+    }, async ({ reviewId, decision, expectedVersion, note, ratified, ratificationNote, channel }, extra) => {
       requireActingKey(extra)
       if (isReviewKey(extra) && ratified) {
         // Ratification vouches for an approval given outside CodePlans; a
@@ -372,7 +404,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       const actor = agent(extra)
       const { decideReview } = await import('@/lib/db/reviews')
       const { checkActivation } = await import('@/lib/db/workflow')
-      const result = await decideReview(reviewId, decision, note, actor, { expectedVersion, ratified, ratificationNote })
+      const result = await decideReview(reviewId, decision, note, actor, { expectedVersion, ratified, ratificationNote, channel })
       const { db } = await import('@/lib/db')
       const review = await db.query.reviews.findFirst({ where: (r, { eq }) => eq(r.id, reviewId) })
       const activation = review ? await checkActivation({ subjectType: review.subjectType as 'spec' | 'code_plan', subjectId: review.subjectId, transition: 'activate', actor }) : null
@@ -384,7 +416,8 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
         ratified: z.boolean().optional(), ratificationNote: z.string().max(2000).optional(),
       })).min(1).max(50),
       activate: z.boolean().default(false),
-    }, async ({ items, activate }, extra) => {
+      channel: z.string().max(40).optional().describe('How the approvals were given: voice, chat, cli or ide.'),
+    }, async ({ items, activate, channel }, extra) => {
       requireActingKey(extra)
       if (isReviewKey(extra)) {
         // Bounded approving: no activation, no vouching, and a small batch
@@ -402,7 +435,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       const actor = agent(extra)
       const { approveSpec } = await import('@/lib/db/reviews')
       const results = []
-      for (const item of items) results.push(await approveSpec(item, actor, { activate }))
+      for (const item of items) results.push(await approveSpec(item, actor, { activate, channel }))
       return json({ results })
     })
     tool('withdraw_review', 'Withdraw an open review (the requester, the author, the product\'s engineering managers or an org admin). Decisions so far stay in its history. Recorded as withdrawn via agent.', {

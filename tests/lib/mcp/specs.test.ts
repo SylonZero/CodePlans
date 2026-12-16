@@ -91,10 +91,12 @@ describe('MCP my work', () => {
     await call('add_comment', { subjectType: 'spec', subjectId: spec.id, body: 'ping @Bob', mentionEmails: ['bob@test.local'] })
     const work = unpack(await call('get_my_work', {}, F.bob))
     expect(work.needsYou.map((i: any) => i.verb)).toEqual(expect.arrayContaining(['Review', 'Reply']))
-    const notes = unpack(await call('list_notifications', {}, F.bob))
+    const listed = unpack(await call('list_notifications', {}, F.bob))
+    const notes = listed.notifications
+    expect(listed.checkedAt).toBeTruthy()
     expect(notes.map((n: any) => n.eventType)).toEqual(expect.arrayContaining(['review.requested', 'comment.mention']))
     await call('mark_notifications_done', { ids: notes.map((n: any) => n.id) }, F.bob)
-    expect(unpack(await call('list_notifications', {}, F.bob))).toEqual([])
+    expect(unpack(await call('list_notifications', {}, F.bob)).notifications).toEqual([])
   })
 })
 

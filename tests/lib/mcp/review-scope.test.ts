@@ -203,12 +203,12 @@ describe('a review-scoped key on the full path', () => {
     const specId = await bobSpec('Notify spec', bobWrite)
     await call('request_review', { subjectType: 'spec', subjectId: specId, reviewerEmails: ['alice@test.local'] }, bobWrite)
 
-    const listed = await callJson('list_notifications', {}, review.plaintext)
+    const listed = (await callJson('list_notifications', {}, review.plaintext)).notifications
     expect(listed.length).toBeGreaterThan(0)
     const done = await callJson('mark_notifications_done', { ids: listed.map((n: { id: string }) => n.id) }, review.plaintext)
     expect(done.done).toBe(listed.length)
     const after = await callJson('list_notifications', {}, review.plaintext)
-    expect(after).toEqual([])
+    expect(after.notifications).toEqual([])
   })
 
   it('get_review reports canDecide true and canRatify false for the owner', async () => {
