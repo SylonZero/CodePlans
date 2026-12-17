@@ -8,6 +8,7 @@ import { ForbiddenError, productIdFor } from './authz'
 import { externalRefColumns, IntakeError, type ExternalRef } from './intake'
 import { assertIntegrationScopeCanChange, integrationScopeChanged, IntegrationScopeChangeError, jiraSyncSnapshot, type IntegrationRow } from './integration-scope'
 import type { IntegrationConfig } from '@/lib/integrations/types'
+import { designNotePatternInput, type DesignNotePattern } from '@/lib/review-metadata'
 import {
   products,
   assets,
@@ -1032,11 +1033,14 @@ type CreateDesignNoteData = {
   expectedSpecVersion?: number
   authorKind?: 'user' | 'agent'
   authorId?: string
+  /** A pattern decision filed with the note. Metadata only: CodePlans keeps no pattern catalog. */
+  pattern?: DesignNotePattern
 }
 
 export async function createDesignNote(data: CreateDesignNoteData) {
   const { revisesSpecId, revisedSpecBody, expectedSpecVersion, ...noteData } = data
   if (!!revisesSpecId !== (revisedSpecBody !== undefined)) throw new Error('A spec revision requires revisesSpecId and revisedSpecBody')
+  if (noteData.pattern !== undefined) noteData.pattern = designNotePatternInput.parse(noteData.pattern)
   const actor = data.authorId ? { id: data.authorId, kind: data.authorKind } : undefined
   const result = await db.transaction(async (tx) => {
     if (revisesSpecId) {

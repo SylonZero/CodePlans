@@ -15,6 +15,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import type { CommentSubjectType, CommentKind, CommentAnchor, ReviewSubjectType, ReviewState, ReviewReason, ReviewDecision, ReviewVia, AgentDecisions, WorkflowLevel, NotificationChannelKind, NotificationChannelStatus, NotificationDeliveryStatus, NotificationMuteSubject } from './schema.sqlite'
+import type { CommentPattern, DesignNotePattern, ReviewLens } from '@/lib/review-metadata'
 
 // ---------------------------------------------------------------------------
 // Enums
@@ -387,6 +388,8 @@ export const assetDesignLog = pgTable('asset_design_log', {
   codePlanId: uuid('code_plan_id').references(() => codePlans.id, { onDelete: 'set null' }),
   title: text('title').notNull(),
   body: text('body').notNull().default(''),
+  // A pattern decision filed with the note, when the note records one.
+  pattern: jsonb('pattern').$type<DesignNotePattern | null>(),
   authorKind: text('author_kind').notNull().default('user'), // 'user' | 'agent'
   authorId: uuid('author_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -654,6 +657,9 @@ export const comments = pgTable('comments', {
   authorType: text('author_type').$type<'user' | 'agent'>().notNull().default('user'),
   // How the comment was given: free text, documented values voice, chat, cli, ide.
   channel: text('channel'),
+  // Review lens that produced the comment, and the pattern decision it raised.
+  lens: jsonb('lens').$type<ReviewLens | null>(),
+  pattern: jsonb('pattern').$type<CommentPattern | null>(),
   resolvedAt: timestamp('resolved_at', { withTimezone: true }),
   resolvedById: uuid('resolved_by_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -721,6 +727,8 @@ export const reviewParticipants = pgTable('review_participants', {
   decidedViaKeyPrefix: text('decided_via_key_prefix'),
   // How the current decision was given: voice, chat, cli, ide, or null when not recorded.
   decidedViaChannel: text('decided_via_channel'),
+  // Review lens that produced the current decision, when one did.
+  decidedViaLens: jsonb('decided_via_lens').$type<ReviewLens | null>(),
   addedVia: text('added_via').$type<ReviewVia>(),
   // An approval given outside CodePlans, vouched for by an admin, architect or eng manager.
   ratified: boolean('ratified').notNull().default(false),
@@ -746,6 +754,8 @@ export const reviewDecisions = pgTable('review_decisions', {
   viaKeyPrefix: text('via_key_prefix'),
   // How the decision was given: voice, chat, cli, ide, or null when not recorded.
   viaChannel: text('via_channel'),
+  // Review lens that produced the decision, when one did.
+  viaLens: jsonb('via_lens').$type<ReviewLens | null>(),
   ratified: boolean('ratified').notNull().default(false),
   ratificationNote: text('ratification_note'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

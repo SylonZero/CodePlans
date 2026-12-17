@@ -1,5 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 import type { ZodRawShape } from 'zod'
+import { designNotePatternInput, lensInput, patternInput } from '@/lib/review-metadata'
 import { VOICE_TOOLS, type Toolset } from '@/lib/mcp/toolsets'
 import { isReviewKey, refuseForReviewScope, type ToolExtra } from '@/lib/mcp/tool-scopes'
 import { createSpec, updateSpec, supersedeSpec, linkSpec, unlinkSpec, getSpec, listSpecsWithReview, listSpecRevisions, getSpecRevision, specInput, specUpdateInput, specUpdateFields, specTargetType, specRelationshipType, SPEC_STATUSES, SUBJECT_REVIEW_STATES, DELIVERY_STATES } from '@/lib/db/specs'
@@ -274,11 +275,13 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       const { listComments } = await import('@/lib/db/comments')
       return json(await listComments(subjectType, subjectId, uid(extra)))
     })
-    tool('add_comment', 'Comment on a spec, plan, work item, release or asset, or reply to a thread (parentId). Use kind question/suggestion when it fits, anchor.quote to point at exact spec text, anchor.section (a slug from get_spec_outline) to anchor to a whole spec section, and mentionEmails to notify workspace members. The body is rendered as GitHub-flavoured markdown (headings, lists, bold, code, tables; no raw HTML). Comments are marked as agent-authored.', {
+    tool('add_comment', 'Comment on a spec, plan, work item, release or asset, or reply to a thread (parentId). Use kind question/suggestion when it fits, anchor.quote to point at exact spec text, anchor.section (a slug from get_spec_outline) to anchor to a whole spec section, and mentionEmails to notify workspace members. Optional lens records which review lens produced the comment (id, name, sourceUrl?, commit?). On a spec, an optional pattern block records a pattern decision raised in review (patternId, patternName, sourceUrl?, decision: adopted|rejected|considered, reason) — a comment, never a spec edit. The body is rendered as GitHub-flavoured markdown (headings, lists, bold, code, tables; no raw HTML). Comments are marked as agent-authored.', {
       subjectType: z.enum(['spec', 'code_plan', 'work_item', 'release', 'asset']), subjectId: z.string(),
       body: z.string().min(1).max(10_000), parentId: z.string().optional(), kind: z.enum(['comment', 'question', 'suggestion']).optional(),
       anchor: z.object({ quote: z.string().min(1).max(1000).optional(), section: z.string().min(1).max(200).optional() }).optional(), mentionEmails: z.array(z.string()).max(20).optional(),
       channel: z.string().max(40).optional().describe('How the comment was given: voice, chat, cli or ide.'),
+      lens: lensInput.optional().describe('The review lens that produced this comment.'),
+      pattern: patternInput.optional().describe('A pattern decision raised by this comment on a spec.'),
     }, async ({ mentionEmails, ...data }, extra) => {
       requireActingKey(extra)
       const userId = uid(extra)
@@ -394,7 +397,8 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       ratified: z.boolean().optional(),
       ratificationNote: z.string().max(2000).optional(),
       channel: z.string().max(40).optional().describe('How the decision was given: voice, chat, cli or ide.'),
-    }, async ({ reviewId, decision, expectedVersion, note, ratified, ratificationNote, channel }, extra) => {
+      lens: lensInput.optional().describe('The review lens that produced this decision.'),
+    }, async ({ reviewId, decision, expectedVersion, note, ratified, ratificationNote, channel, lens }, extra) => {
       requireActingKey(extra)
       if (isReviewKey(extra) && ratified) {
         // Ratification vouches for an approval given outside CodePlans; a
@@ -404,7 +408,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       const actor = agent(extra)
       const { decideReview } = await import('@/lib/db/reviews')
       const { checkActivation } = await import('@/lib/db/workflow')
-      const result = await decideReview(reviewId, decision, note, actor, { expectedVersion, ratified, ratificationNote, channel })
+      const result = await decideReview(reviewId, decision, note, actor, { expectedVersion, ratified, ratificationNote, channel, lens })
       const { db } = await import('@/lib/db')
       const review = await db.query.reviews.findFirst({ where: (r, { eq }) => eq(r.id, reviewId) })
       const activation = review ? await checkActivation({ subjectType: review.subjectType as 'spec' | 'code_plan', subjectId: review.subjectId, transition: 'activate', actor }) : null
@@ -1463,7 +1467,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'record_design_note',
-      "Record a design note on an asset's history: what a change meant for its structure and why. After completing a plan, consider recording one note per significantly changed asset — one paragraph on what changed structurally. Anchor it to the plan (codePlanId) so the note carries lineage. To revise an associated spec, provide revisesSpecId and revisedSpecBody; this emits a separate cross-linked spec_updated event. Notes are attributed to this API key's user with an agent badge.",
+      "Record a design note on an asset's history: what a change meant for its structure and why. After completing a plan, consider recording one note per significantly changed asset — one paragraph on what changed structurally. Anchor it to the plan (codePlanId) so the note carries lineage. An optional pattern block files a pattern decision on the asset's record (patternId, patternName, sourceUrl?, decision: adopted|rejected|considered, reason, specId?, specVersion?) — CodePlans keeps no pattern catalog, and the latest decision per patternId is what get_asset_record shows. To revise an associated spec, provide revisesSpecId and revisedSpecBody; this emits a separate cross-linked spec_updated event. Notes are attributed to this API key's user with an agent badge.",
       {
         assetId: z.string(),
         title: z.string(),
@@ -1473,6 +1477,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
         expectedSpecVersion: z.number().int().positive().optional(),
         releaseId: z.string().optional(),
         codePlanId: z.string().optional(),
+        pattern: designNotePatternInput.optional().describe('A pattern decision filed with this note.'),
       },
       async ({ assetId, ...data }, extra) => {
         await requireWriteTo(extra, { assetId })

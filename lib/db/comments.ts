@@ -9,6 +9,7 @@ import { logAudit } from './audit'
 import type { ArtifactActor } from './attribution'
 import type { CommentAnchor, CommentKind, CommentSubjectType, SyncEntityType } from './schema.sqlite'
 import { parseSpecSections } from '@/lib/spec-sections'
+import { lensInput, patternInput, type CommentPattern, type ReviewLens } from '@/lib/review-metadata'
 
 export const commentSubjectType = z.enum(['spec', 'code_plan', 'work_item', 'release', 'asset'])
 export const commentKind = z.enum(['comment', 'suggestion', 'question'])
@@ -29,6 +30,9 @@ export const commentInput = z.object({
   mentions: z.array(z.string()).max(50).default([]),
   // How the comment was given: free text, documented values voice, chat, cli, ide.
   channel: z.string().trim().max(40).optional(),
+  // The review lens that produced the comment, and the pattern decision it raised.
+  lens: lensInput.optional(),
+  pattern: patternInput.optional(),
 })
 
 export type CommentSubject = { productId: string; version: number | null; body: string | null; title: string }
@@ -95,7 +99,10 @@ export async function addComment(input: z.input<typeof commentInput>, actor: Art
     const parent = await db.query.comments.findFirst({ where: eq(comments.id, data.parentId) })
     if (!parent || parent.subjectType !== data.subjectType || parent.subjectId !== data.subjectId) throw new Error('Reply target not found on this subject')
     if (parent.parentId) throw new Error('Replies go on the top-level comment of a thread')
+    if (data.pattern) throw new Error('Pattern decisions are top-level comments on a spec')
   }
+  // Pattern decisions are raised during spec review: comments on a spec, never a spec edit.
+  if (data.pattern && data.subjectType !== 'spec') throw new Error('Pattern decisions are comments on a spec')
   // Only people who can see the product can be mentioned; unknown ids are dropped, not errors.
   const audience = new Set((await getProductAudience(subject.productId)).map((u) => u.id))
   const mentions = [...new Set(data.mentions)].filter((id) => audience.has(id) && id !== actor.id)
@@ -112,6 +119,8 @@ export async function addComment(input: z.input<typeof commentInput>, actor: Art
       authorId: actor.id,
       authorType: actor.kind ?? 'user',
       channel: data.channel ?? null,
+      lens: data.lens ?? null,
+      pattern: data.pattern ?? null,
     }).returning()
     if (mentions.length) await tx.insert(commentMentions).values(mentions.map((userId) => ({ commentId: created.id, userId })))
     return created
@@ -169,6 +178,10 @@ export type CommentView = {
   authorType: 'user' | 'agent'
   /** How the comment was given: voice, chat, cli, ide, or null when not recorded. */
   channel: string | null
+  /** The review lens that produced the comment, when one did. */
+  lens: ReviewLens | null
+  /** The pattern decision the comment raised, when it raised one. */
+  pattern: CommentPattern | null
   subjectVersion: number | null
   anchor: CommentAnchor | null
   anchorStatus: AnchorStatus
@@ -227,6 +240,8 @@ export async function listComments(subjectType: CommentSubjectType, subjectId: s
     authorName: r.authorId ? names.get(r.authorId) ?? null : null,
     authorType: (r.authorType as 'user' | 'agent') ?? 'user',
     channel: r.channel ?? null,
+    lens: r.lens ?? null,
+    pattern: r.pattern ?? null,
     subjectVersion: r.subjectVersion,
     anchor: r.anchor ?? null,
     anchorStatus: anchorStatus(r.anchor ?? null, plainBody, subject.body),

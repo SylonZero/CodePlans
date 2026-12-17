@@ -8,6 +8,7 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core'
 import { sql } from 'drizzle-orm'
+import type { CommentPattern, DesignNotePattern, ReviewLens } from '@/lib/review-metadata'
 
 // ---------------------------------------------------------------------------
 // Type aliases (SQLite has no native enum; TypeScript enforces the union)
@@ -392,6 +393,8 @@ export const assetDesignLog = sqliteTable('asset_design_log', {
   codePlanId: text('code_plan_id').references(() => codePlans.id, { onDelete: 'set null' }),
   title: text('title').notNull(),
   body: text('body').notNull().default(''),
+  // A pattern decision filed with the note, when the note records one.
+  pattern: text('pattern', { mode: 'json' }).$type<DesignNotePattern | null>(),
   authorKind: text('author_kind').$type<'user' | 'agent'>().notNull().default('user'),
   authorId: text('author_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
@@ -659,6 +662,9 @@ export const comments = sqliteTable('comments', {
   authorType: text('author_type').$type<'user' | 'agent'>().notNull().default('user'),
   // How the comment was given: free text, documented values voice, chat, cli, ide.
   channel: text('channel'),
+  // Review lens that produced the comment, and the pattern decision it raised.
+  lens: text('lens', { mode: 'json' }).$type<ReviewLens | null>(),
+  pattern: text('pattern', { mode: 'json' }).$type<CommentPattern | null>(),
   resolvedAt: integer('resolved_at', { mode: 'timestamp_ms' }),
   resolvedById: text('resolved_by_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull().$defaultFn(() => new Date()),
@@ -726,6 +732,8 @@ export const reviewParticipants = sqliteTable('review_participants', {
   decidedViaKeyPrefix: text('decided_via_key_prefix'),
   // How the current decision was given: voice, chat, cli, ide, or null when not recorded.
   decidedViaChannel: text('decided_via_channel'),
+  // Review lens that produced the current decision, when one did.
+  decidedViaLens: text('decided_via_lens', { mode: 'json' }).$type<ReviewLens | null>(),
   addedVia: text('added_via').$type<ReviewVia>(),
   // An approval given outside CodePlans, vouched for by an admin, architect or eng manager.
   ratified: integer('ratified', { mode: 'boolean' }).notNull().default(false),
@@ -751,6 +759,8 @@ export const reviewDecisions = sqliteTable('review_decisions', {
   viaKeyPrefix: text('via_key_prefix'),
   // How the decision was given: voice, chat, cli, ide, or null when not recorded.
   viaChannel: text('via_channel'),
+  // Review lens that produced the decision, when one did.
+  viaLens: text('via_lens', { mode: 'json' }).$type<ReviewLens | null>(),
   ratified: integer('ratified', { mode: 'boolean' }).notNull().default(false),
   ratificationNote: text('ratification_note'),
   createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull().$defaultFn(() => new Date()),

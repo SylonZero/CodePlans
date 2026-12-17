@@ -11,6 +11,7 @@ import { completeForSubject } from './notifications'
 import { OPEN_STATES, approvalProvenance, decisionIsCurrent, isApprovedNow, lastApprovedVersion, recomputeReview, specDeliveries, subjectReviewInfo, subjectVersion, type SubjectVersion } from './review-state'
 import { viaPayload, type ArtifactActor } from './attribution'
 import type { AgentDecisions, ReviewDecision, ReviewReason, ReviewState, ReviewSubjectType, ReviewVia, WorkflowLevel } from './schema.sqlite'
+import { lensInput, type ReviewLens } from '@/lib/review-metadata'
 
 export const reviewSubjectType = z.enum(['spec', 'code_plan'])
 export const reviewDecisionInput = z.enum(['approved', 'changes_requested', 'commented'])
@@ -289,6 +290,8 @@ export type DecideOptions = {
   ratificationNote?: string
   /** How the decision was given: free text, documented values voice, chat, cli, ide. */
   channel?: string
+  /** The review lens that produced the decision, when one did. Metadata only. */
+  lens?: ReviewLens
 }
 
 /**
@@ -325,23 +328,24 @@ export async function decideReview(reviewId: string, decision: z.input<typeof re
   const version = v?.version ?? null
   const key = viaKeyColumns(actor)
   const channel = opts.channel?.trim().slice(0, 40) || null
+  const lens = opts.lens ? lensInput.parse(opts.lens) : null
   const ratified = !!opts.ratified
   const decidedAt = new Date()
   await db.transaction(async (tx) => {
     await tx.update(reviewParticipants).set({
       decision: choice, decidedAt, decidedAtVersion: version,
-      decidedVia: via, decidedViaKeyId: key.id, decidedViaKeyName: key.name, decidedViaKeyPrefix: key.prefix, decidedViaChannel: channel, ratified, ratificationNote,
+      decidedVia: via, decidedViaKeyId: key.id, decidedViaKeyName: key.name, decidedViaKeyPrefix: key.prefix, decidedViaChannel: channel, decidedViaLens: lens, ratified, ratificationNote,
     }).where(eq(reviewParticipants.id, participant.id))
     // History keeps every decision as it arrived; the participant row only holds the latest.
     await tx.insert(reviewDecisions).values({
       reviewId, participantId: participant.id, userId: actor.id, decision: choice, note: note?.trim() || null, version,
-      via, viaKeyId: key.id, viaKeyName: key.name, viaKeyPrefix: key.prefix, viaChannel: channel, ratified, ratificationNote, createdAt: decidedAt,
+      via, viaKeyId: key.id, viaKeyName: key.name, viaKeyPrefix: key.prefix, viaChannel: channel, viaLens: lens, ratified, ratificationNote, createdAt: decidedAt,
     })
   })
   if (note?.trim()) {
     await db.insert(comments).values({
       productId: review.productId, subjectType: review.subjectType, subjectId: review.subjectId, subjectVersion: version,
-      reviewId, body: note.trim(), kind: 'comment', authorId: actor.id, authorType: via, channel,
+      reviewId, body: note.trim(), kind: 'comment', authorId: actor.id, authorType: via, channel, lens,
     })
   }
   const state = await recomputeReview(reviewId)
@@ -519,6 +523,8 @@ export type ParticipantView = {
   decidedViaKeyPrefix: string | null
   /** How the current decision was given: voice, chat, cli, ide, or null when not recorded. */
   decidedViaChannel: string | null
+  /** The review lens that produced the current decision, when one did. */
+  decidedViaLens: ReviewLens | null
   ratified: boolean
   ratificationNote: string | null
   addedVia: ReviewVia | null
@@ -537,6 +543,8 @@ export type DecisionView = {
   viaKeyPrefix: string | null
   /** How the decision was given: voice, chat, cli, ide, or null when not recorded. */
   viaChannel: string | null
+  /** The review lens that produced the decision, when one did. */
+  viaLens: ReviewLens | null
   ratified: boolean
   ratificationNote: string | null
   decidedAt: string
@@ -589,7 +597,7 @@ async function toViews(rows: (typeof reviews.$inferSelect)[], currentVersion: (r
         decidedAt: p.decidedAt?.toISOString() ?? null, decidedAtVersion: p.decidedAtVersion,
         outdated: p.decision !== 'pending' && OPEN_STATES.includes(r.state as ReviewState) && version !== null && !decisionIsCurrent(p.decidedAtVersion, version),
         decidedVia: p.decision === 'pending' ? null : (p.decidedVia as ReviewVia | null) ?? 'user',
-        decidedViaKeyName: p.decidedViaKeyName, decidedViaKeyPrefix: p.decidedViaKeyPrefix, decidedViaChannel: p.decidedViaChannel ?? null,
+        decidedViaKeyName: p.decidedViaKeyName, decidedViaKeyPrefix: p.decidedViaKeyPrefix, decidedViaChannel: p.decidedViaChannel ?? null, decidedViaLens: p.decidedViaLens ?? null,
         ratified: p.ratified, ratificationNote: p.ratificationNote, addedVia: p.addedVia as ReviewVia | null,
       }))
       .sort((a, b) => Number(b.required) - Number(a.required) || a.name.localeCompare(b.name))
@@ -605,7 +613,7 @@ async function toViews(rows: (typeof reviews.$inferSelect)[], currentVersion: (r
       participants,
       decisions: history.filter((x) => x.d.reviewId === r.id).map(({ d, name }) => ({
         id: d.id, userId: d.userId, name: name ?? 'Former member', decision: d.decision as ReviewDecision, note: d.note, version: d.version,
-        via: d.via as ReviewVia, viaKeyName: d.viaKeyName, viaKeyPrefix: d.viaKeyPrefix, viaChannel: d.viaChannel ?? null, ratified: d.ratified, ratificationNote: d.ratificationNote,
+        via: d.via as ReviewVia, viaKeyName: d.viaKeyName, viaKeyPrefix: d.viaKeyPrefix, viaChannel: d.viaChannel ?? null, viaLens: d.viaLens ?? null, ratified: d.ratified, ratificationNote: d.ratificationNote,
         decidedAt: d.createdAt.toISOString(),
       })),
     }

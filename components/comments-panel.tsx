@@ -147,6 +147,8 @@ function CommentItem({ c, currentUserId, currentVersion, path, isReply }: {
       {c.authorType === 'agent' && <Badge variant="outline" className="h-5 gap-1 px-1.5 text-[10px]"><Bot className="h-3 w-3" />agent</Badge>}
       {c.kind !== 'comment' && <Badge variant="secondary" className={cn('h-5 px-1.5 text-[10px]', KIND_STYLES[c.kind])}>{KIND_LABELS[c.kind]}</Badge>}
       {c.reviewId && <Badge variant="outline" className="h-5 px-1.5 text-[10px]">Review note</Badge>}
+      {c.lens && <Badge variant="outline" className="h-5 px-1.5 text-[10px]">lens: {c.lens.name}</Badge>}
+      {c.pattern && <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">pattern: {c.pattern.patternName} · {c.pattern.decision}</Badge>}
       <span className="text-muted-foreground">{timeAgo(c.createdAt)}{c.editedAt ? ' · edited' : ''}{c.channel ? ` · via ${c.channel}` : ''}</span>
       {c.subjectVersion !== null && currentVersion !== null && c.subjectVersion !== currentVersion && (
         <span className="font-mono text-muted-foreground">on v{c.subjectVersion}</span>
