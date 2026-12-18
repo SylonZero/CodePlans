@@ -20,6 +20,7 @@ export const {
   reviews,
   reviewParticipants,
   reviewDecisions,
+  reviewDeferrals,
   orgSettings,
   productSettings,
   notifications,

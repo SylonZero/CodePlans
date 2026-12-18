@@ -61,11 +61,12 @@ function activeFor(userId: string, now = new Date()) {
   return and(eq(notifications.userId, userId), isNull(notifications.doneAt), or(isNull(notifications.snoozedUntil), lte(notifications.snoozedUntil, now)))
 }
 
-export async function listNotifications(userId: string, opts: { limit?: number; productId?: string; includeDone?: boolean } = {}) {
+export async function listNotifications(userId: string, opts: { limit?: number; productId?: string; includeDone?: boolean; since?: Date } = {}) {
   return db.select().from(notifications)
     .where(and(
       opts.includeDone ? eq(notifications.userId, userId) : activeFor(userId),
       opts.productId ? eq(notifications.productId, opts.productId) : undefined,
+      opts.since ? gt(notifications.createdAt, opts.since) : undefined,
     ))
     .orderBy(desc(notifications.createdAt))
     .limit(opts.limit ?? 50)

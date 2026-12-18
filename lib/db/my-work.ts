@@ -12,6 +12,8 @@ import { getProductRole } from './authz'
 import { AGENT_DECISIONS_BLOCKED, getAgentDecisions, getWorkflowLevel } from './workflow'
 import { dueState, effortOf, orderQueue, rankScore, rankWhy, sectionFor, REVIEW_SECTIONS, SECTION_LABELS, type ReviewSection, type Severity } from '@/lib/review-rank'
 import { paginate } from '@/lib/mcp/list-shape'
+import { inboxHeadline, queueHeadline } from '@/lib/speakable'
+import { activeDeferrals } from './deferrals'
 import type { AgentDecisions, WorkflowLevel } from './schema.sqlite'
 import { listNotifications } from './notifications'
 import { getEvidenceGapsFor, EVIDENCE_GAP_LABELS } from './evidence-gaps'
@@ -47,6 +49,13 @@ export type InboxItem = {
   /** Review items: the review queue's section and overall rank (see get_review_queue). */
   section?: ReviewSection
   rank?: number
+  /** One plain spoken sentence for voice clients. */
+  headline?: string
+  /** When the item last changed (the subject's updatedAt), where known. */
+  changedAt?: string
+  /** Set by get_my_work when a `since` timestamp is passed: created after it, or changed after it. */
+  isNew?: boolean
+  isChanged?: boolean
 }
 
 export type TaskGroup = {
@@ -61,6 +70,8 @@ export type TaskGroup = {
 export type MyWork = {
   lenses: Lens[]
   defaultLens: Lens
+  /** When this snapshot was taken; pass it back as `since` next session. */
+  checkedAt?: string
   needsYou: InboxItem[]
   inFlight: {
     taskGroups: TaskGroup[]
@@ -139,7 +150,16 @@ function reviewInboxItem(r: ReviewListRow, userId: string, productName: Map<stri
   }
 }
 
-export async function getMyWork(userId: string, opts: { productId?: string } = {}): Promise<MyWork> {
+/** Parse an optional `since` timestamp; throws a speakable error on bad input. */
+function parseSince(since: string | undefined): number | null {
+  if (since === undefined) return null
+  const ms = Date.parse(since)
+  if (Number.isNaN(ms)) throw new Error('since must be an ISO timestamp, e.g. 2026-12-16T08:00:00Z')
+  return ms
+}
+
+export async function getMyWork(userId: string, opts: { productId?: string; since?: string } = {}): Promise<MyWork> {
+  const sinceMs = parseSince(opts.since)
   const ctx = await workContext(userId, opts)
   const { productIds, productName, emProducts, architectOf, ownedAssetIds, lenses, defaultLens } = ctx
   const today = new Date().toISOString().slice(0, 10)
@@ -152,7 +172,7 @@ export async function getMyWork(userId: string, opts: { productId?: string } = {
   for (const r of awaiting) {
     const item = reviewInboxItem(r, userId, productName, today)
     const q = queue.get(item.key)
-    needsYou.push(q ? { ...item, verb: q.verb, section: q.section, rank: q.rank, urgent: item.urgent || q.section === 'blocking' } : item)
+    needsYou.push(q ? { ...item, verb: q.verb, section: q.section, rank: q.rank, urgent: item.urgent || q.section === 'blocking', changedAt: q.updatedAt } : item)
   }
 
   // Changes requested on things I asked to have reviewed or authored, by any
@@ -167,10 +187,11 @@ export async function getMyWork(userId: string, opts: { productId?: string } = {
       : await db.query.codePlans.findFirst({ where: eq(codePlans.id, r.subjectId) }).then((p) => p && { title: p.title, owner: p.ownerId ?? p.creatorId })
     if (!subject || (r.requestedById !== userId && subject.owner !== userId)) continue
     const optional = askers.every((p) => !p.required)
+    const askedAt = askers.map((p) => p.decidedAt).filter((x): x is string => !!x).sort().pop()
     needsYou.push({ key: `changes:${r.id}`, kind: 'changes_requested', verb: 'Address feedback', title: subject.title,
       detail: `Changes requested by ${askers.map((p) => p.name).join(', ')}${optional ? ` (optional reviewer${askers.length === 1 ? '' : 's'})` : ''}`,
       url: `${r.subjectType === 'spec' ? '/specs' : '/plans'}/${r.subjectId}#review`, reason: r.requestedById === userId ? 'requester' : 'author',
-      productName: productName.get(r.productId), urgent: !optional, lenses: ['developer', 'architect'] })
+      productName: productName.get(r.productId), at: askedAt, urgent: !optional, lenses: ['developer', 'architect'] })
   }
 
   // Event items: mentions, replies, assignments.
@@ -193,7 +214,7 @@ export async function getMyWork(userId: string, opts: { productId?: string } = {
       needsYou.push({ key: `triage:${item.id}`, kind: 'triage', verb: 'Triage', title: item.title,
         detail: `${item.type.replace('_', ' ')} · ${item.severity}${assetName ? ` · ${assetName}` : ''} · no owner or plan`, url: `/work-items?item=${item.id}`,
         reason: mine ? `code_owner:${assetName}` : 'eng_manager', productName: productName.get(item.productId), at: item.createdAt.toISOString(),
-        urgent: item.severity === 'critical' || item.severity === 'high', lenses: mine ? ['code_owner', 'eng_manager'] : ['eng_manager'] })
+        changedAt: item.updatedAt.toISOString(), urgent: item.severity === 'critical' || item.severity === 'high', lenses: mine ? ['code_owner', 'eng_manager'] : ['eng_manager'] })
     }
   }
 
@@ -273,8 +294,20 @@ export async function getMyWork(userId: string, opts: { productId?: string } = {
     .map((n) => ({ key: `n:${n.id}`, kind: 'notification' as const, verb: 'Open', title: n.title, detail: n.summary || undefined, url: n.url, reason: n.reason,
       productName: n.productId ? productName.get(n.productId) : undefined, at: n.createdAt.toISOString(), notificationId: n.id, lenses: LENS_FOR_REASON(n.reason) }))
 
+  // With a `since` timestamp, mark each inbox row new (created after it) or
+  // changed (existed before, moved after). Rows with no timestamp stay unmarked.
+  const mark = (items: InboxItem[]): InboxItem[] => sinceMs === null ? items : items.map((item) => {
+    const at = item.at ? Date.parse(item.at) : NaN
+    const isNew = Number.isFinite(at) && at > sinceMs
+    const changedAt = item.changedAt ? Date.parse(item.changedAt) : NaN
+    const isChanged = !isNew && Number.isFinite(changedAt) && changedAt > sinceMs
+    return { ...item, ...(isNew ? { isNew: true } : {}), ...(isChanged ? { isChanged: true } : {}) }
+  })
+
   return {
-    lenses, defaultLens, needsYou: sortInbox(needsYou), inFlight: { taskGroups, plans, specs: specItems }, watching,
+    lenses, defaultLens, checkedAt: new Date().toISOString(),
+    needsYou: mark(sortInbox(needsYou)).map((i) => ({ ...i, headline: inboxHeadline(i) })),
+    inFlight: { taskGroups, plans, specs: specItems }, watching: mark(watching),
     panels: await lensPanels(userId, productIds, productName, { ownedAssetIds, architectOf, emProducts, opts }),
   }
 }
@@ -415,6 +448,10 @@ export type ReviewQueueRow = {
   agentDecisions: AgentDecisions
   /** Why the agent can't record a decision here, when it can't. */
   note?: string
+  /** One plain spoken sentence for voice clients: no ids, URLs or markdown. */
+  headline: string
+  /** When the subject last changed (spec or plan updatedAt), ISO. */
+  updatedAt: string
   url: string
 }
 
@@ -610,15 +647,19 @@ async function buildReviewQueue(userId: string, ctx: WorkContext, awaiting: Revi
       : section === 'catch_up' ? (canDecide && set.canRatify ? 'Ratify' : r ? 'Review' : canDecide ? 'Approve' : 'Request review')
         : section === 'unrequested' ? (canDecide ? 'Approve' : 'Request review') : 'Review'
     const key = r ? `review:${r.id}` : `${c.subjectType}:${c.subjectId}`
+    const title = spec?.title ?? plan!.title
+    const why = rankWhy(factors)
     rows.push({
-      key, subjectType: c.subjectType, subjectId: c.subjectId, title: spec?.title ?? plan!.title, productId: c.productId, product: productName.get(c.productId) ?? '',
-      section, verb, reason: c.reason, lenses: c.lenses, why: rankWhy(factors), score: rankScore(factors),
+      key, subjectType: c.subjectType, subjectId: c.subjectId, title, productId: c.productId, product: productName.get(c.productId) ?? '',
+      section, verb, reason: c.reason, lenses: c.lenses, why, score: rankScore(factors),
       effort: effortOf({ bodyLength: (spec?.body ?? plan?.description ?? '').length, linkedSpecs: isSpec ? 0 : (planSpecs.get(c.subjectId) ?? []).length, versionsBehind }),
       reviewId: r?.id ?? info.reviewId, reviewState: info.reviewState, requestedVia: r?.requestedVia ?? (staleReview?.requestedByKind as 'user' | 'agent' | undefined) ?? null, agentInvolved: r?.agentInvolved ?? info.agentInvolved,
       // With no review yet, approving opens one with the person as a required reviewer.
       version, deliveryState: delivery, versionsBehind, required: factors.required, dueAt: r?.dueAt ?? null, waitingOn: othersWaiting.map((p) => p.name),
       canDecide, canRatify: set.canRatify, workflowLevel: set.level, agentDecisions: set.agentDecisions,
       ...(blocked ? { note: AGENT_DECISIONS_BLOCKED } : {}),
+      headline: queueHeadline({ subjectType: c.subjectType, title, version, section, verb, why }),
+      updatedAt: (spec?.updatedAt ?? plan!.updatedAt).toISOString(),
       url: `${isSpec ? '/specs' : '/plans'}/${c.subjectId}${r ? '#review' : ''}`,
     })
   }
@@ -650,7 +691,13 @@ export async function getReviewQueue(userId: string, filters: ReviewQueueFilters
   const ctx = await workContext(userId, { productId: filters.productId })
   const awaiting = ctx.productIds.length ? await listOpenReviews(userId, { productIds: ctx.productIds, awaitingUserId: userId }) : []
   const adminProducts = await administeredProducts(userId, ctx.productIds)
-  const queue = await buildReviewQueue(userId, ctx, awaiting, adminProducts)
+  const all = await buildReviewQueue(userId, ctx, awaiting, adminProducts)
+  // Deferrals drop rows out of the queue and suggestedPass; the summary still
+  // counts them, so a deferred blocking item isn't hidden.
+  const deferredIds = await activeDeferrals(userId, all)
+  const isDeferred = (r: { reviewId: string | null }) => r.reviewId !== null && deferredIds.has(r.reviewId)
+  const deferredRows = all.filter(isDeferred)
+  const queue = all.filter((r) => !isDeferred(r))
   const drill = filters.section || filters.lens || filters.subjectType || filters.limit || filters.cursor
   if (drill) {
     const rows = queue.filter((q) => (!filters.section || q.section === filters.section)
@@ -679,5 +726,6 @@ export async function getReviewQueue(userId: string, filters: ReviewQueueFilters
     total: queue.length,
     totals: { spec: queue.filter((q) => q.subjectType === 'spec').length, code_plan: queue.filter((q) => q.subjectType === 'code_plan').length },
     sections, next: queue.slice(0, QUEUE_PAGE), lenses, defaultLens: defaultLensOf(lenses), suggestedPass,
+    deferred: { total: deferredRows.length, blocking: deferredRows.filter((r) => r.section === 'blocking').length },
   }
 }

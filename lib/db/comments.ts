@@ -8,14 +8,18 @@ import { ForbiddenError, NOT_ACCESSIBLE_MESSAGE, getProductRole, isOrgAdmin } fr
 import { logAudit } from './audit'
 import type { ArtifactActor } from './attribution'
 import type { CommentAnchor, CommentKind, CommentSubjectType, SyncEntityType } from './schema.sqlite'
+import { parseSpecSections } from '@/lib/spec-sections'
+import { lensInput, patternInput, type CommentPattern, type ReviewLens } from '@/lib/review-metadata'
 
 export const commentSubjectType = z.enum(['spec', 'code_plan', 'work_item', 'release', 'asset'])
 export const commentKind = z.enum(['comment', 'suggestion', 'question'])
 export const commentAnchorInput = z.object({
-  quote: z.string().trim().min(1).max(1000),
+  quote: z.string().trim().min(1).max(1000).optional(),
   prefix: z.string().max(200).optional(),
   suffix: z.string().max(200).optional(),
-})
+  // A section slug from the spec's outline, for anchoring to a whole section.
+  section: z.string().trim().min(1).max(200).optional(),
+}).refine((a) => a.quote !== undefined || a.section !== undefined, { message: 'An anchor needs a quote or a section slug' })
 export const commentInput = z.object({
   subjectType: commentSubjectType,
   subjectId: z.string().min(1),
@@ -24,6 +28,11 @@ export const commentInput = z.object({
   anchor: commentAnchorInput.optional(),
   kind: commentKind.default('comment'),
   mentions: z.array(z.string()).max(50).default([]),
+  // How the comment was given: free text, documented values voice, chat, cli, ide.
+  channel: z.string().trim().max(40).optional(),
+  // The review lens that produced the comment, and the pattern decision it raised.
+  lens: lensInput.optional(),
+  pattern: patternInput.optional(),
 })
 
 export type CommentSubject = { productId: string; version: number | null; body: string | null; title: string }
@@ -90,7 +99,10 @@ export async function addComment(input: z.input<typeof commentInput>, actor: Art
     const parent = await db.query.comments.findFirst({ where: eq(comments.id, data.parentId) })
     if (!parent || parent.subjectType !== data.subjectType || parent.subjectId !== data.subjectId) throw new Error('Reply target not found on this subject')
     if (parent.parentId) throw new Error('Replies go on the top-level comment of a thread')
+    if (data.pattern) throw new Error('Pattern decisions are top-level comments on a spec')
   }
+  // Pattern decisions are raised during spec review: comments on a spec, never a spec edit.
+  if (data.pattern && data.subjectType !== 'spec') throw new Error('Pattern decisions are comments on a spec')
   // Only people who can see the product can be mentioned; unknown ids are dropped, not errors.
   const audience = new Set((await getProductAudience(subject.productId)).map((u) => u.id))
   const mentions = [...new Set(data.mentions)].filter((id) => audience.has(id) && id !== actor.id)
@@ -106,6 +118,9 @@ export async function addComment(input: z.input<typeof commentInput>, actor: Art
       kind: data.kind,
       authorId: actor.id,
       authorType: actor.kind ?? 'user',
+      channel: data.channel ?? null,
+      lens: data.lens ?? null,
+      pattern: data.pattern ?? null,
     }).returning()
     if (mentions.length) await tx.insert(commentMentions).values(mentions.map((userId) => ({ commentId: created.id, userId })))
     return created
@@ -161,6 +176,12 @@ export type CommentView = {
   authorId: string | null
   authorName: string | null
   authorType: 'user' | 'agent'
+  /** How the comment was given: voice, chat, cli, ide, or null when not recorded. */
+  channel: string | null
+  /** The review lens that produced the comment, when one did. */
+  lens: ReviewLens | null
+  /** The pattern decision the comment raised, when it raised one. */
+  pattern: CommentPattern | null
   subjectVersion: number | null
   anchor: CommentAnchor | null
   anchorStatus: AnchorStatus
@@ -176,13 +197,21 @@ export type CommentView = {
 export type CommentThread = CommentView & { replies: CommentView[] }
 
 /**
- * An anchor still holds while its quoted text appears in the current body;
+ * An anchor still holds while its quoted text appears in the current body
+ * (and, for a section anchor, while that slug is still a heading in it);
  * otherwise the remark is shown as outdated at the version it was written on.
+ * `rawBody` is the unstripped markdown, needed to read headings: section
+ * anchors are matched against the real body, quote anchors against rendered prose.
  */
-export function anchorStatus(anchor: CommentAnchor | null, currentBody: string | null): AnchorStatus {
+export function anchorStatus(anchor: CommentAnchor | null, currentBody: string | null, rawBody?: string | null): AnchorStatus {
   if (!anchor) return null
   if (currentBody === null) return 'anchored'
-  return normalize(currentBody).includes(normalize(anchor.quote)) ? 'anchored' : 'outdated'
+  if (anchor.section !== undefined) {
+    const source = rawBody ?? currentBody
+    if (!parseSpecSections(source).some((s) => s.slug === anchor.section)) return 'outdated'
+  }
+  if (anchor.quote !== undefined && !normalize(currentBody).includes(normalize(anchor.quote))) return 'outdated'
+  return 'anchored'
 }
 
 function normalize(text: string) {
@@ -210,9 +239,12 @@ export async function listComments(subjectType: CommentSubjectType, subjectId: s
     authorId: r.authorId,
     authorName: r.authorId ? names.get(r.authorId) ?? null : null,
     authorType: (r.authorType as 'user' | 'agent') ?? 'user',
+    channel: r.channel ?? null,
+    lens: r.lens ?? null,
+    pattern: r.pattern ?? null,
     subjectVersion: r.subjectVersion,
     anchor: r.anchor ?? null,
-    anchorStatus: anchorStatus(r.anchor ?? null, plainBody),
+    anchorStatus: anchorStatus(r.anchor ?? null, plainBody, subject.body),
     reviewId: r.reviewId,
     resolvedAt: r.resolvedAt?.toISOString() ?? null,
     resolvedByName: r.resolvedById ? names.get(r.resolvedById) ?? null : null,

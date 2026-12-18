@@ -15,6 +15,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import type { CommentSubjectType, CommentKind, CommentAnchor, ReviewSubjectType, ReviewState, ReviewReason, ReviewDecision, ReviewVia, AgentDecisions, WorkflowLevel, NotificationChannelKind, NotificationChannelStatus, NotificationDeliveryStatus, NotificationMuteSubject } from './schema.sqlite'
+import type { CommentPattern, DesignNotePattern, ReviewLens } from '@/lib/review-metadata'
 
 // ---------------------------------------------------------------------------
 // Enums
@@ -387,6 +388,8 @@ export const assetDesignLog = pgTable('asset_design_log', {
   codePlanId: uuid('code_plan_id').references(() => codePlans.id, { onDelete: 'set null' }),
   title: text('title').notNull(),
   body: text('body').notNull().default(''),
+  // A pattern decision filed with the note, when the note records one.
+  pattern: jsonb('pattern').$type<DesignNotePattern | null>(),
   authorKind: text('author_kind').notNull().default('user'), // 'user' | 'agent'
   authorId: uuid('author_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -652,6 +655,11 @@ export const comments = pgTable('comments', {
   kind: text('kind').$type<CommentKind>().notNull().default('comment'),
   authorId: uuid('author_id').references(() => users.id, { onDelete: 'set null' }),
   authorType: text('author_type').$type<'user' | 'agent'>().notNull().default('user'),
+  // How the comment was given: free text, documented values voice, chat, cli, ide.
+  channel: text('channel'),
+  // Review lens that produced the comment, and the pattern decision it raised.
+  lens: jsonb('lens').$type<ReviewLens | null>(),
+  pattern: jsonb('pattern').$type<CommentPattern | null>(),
   resolvedAt: timestamp('resolved_at', { withTimezone: true }),
   resolvedById: uuid('resolved_by_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -717,6 +725,10 @@ export const reviewParticipants = pgTable('review_participants', {
   decidedViaKeyId: uuid('decided_via_key_id').references(() => apiKeys.id, { onDelete: 'set null' }),
   decidedViaKeyName: text('decided_via_key_name'),
   decidedViaKeyPrefix: text('decided_via_key_prefix'),
+  // How the current decision was given: voice, chat, cli, ide, or null when not recorded.
+  decidedViaChannel: text('decided_via_channel'),
+  // Review lens that produced the current decision, when one did.
+  decidedViaLens: jsonb('decided_via_lens').$type<ReviewLens | null>(),
   addedVia: text('added_via').$type<ReviewVia>(),
   // An approval given outside CodePlans, vouched for by an admin, architect or eng manager.
   ratified: boolean('ratified').notNull().default(false),
@@ -740,10 +752,30 @@ export const reviewDecisions = pgTable('review_decisions', {
   viaKeyId: uuid('via_key_id').references(() => apiKeys.id, { onDelete: 'set null' }),
   viaKeyName: text('via_key_name'),
   viaKeyPrefix: text('via_key_prefix'),
+  // How the decision was given: voice, chat, cli, ide, or null when not recorded.
+  viaChannel: text('via_channel'),
+  // Review lens that produced the decision, when one did.
+  viaLens: jsonb('via_lens').$type<ReviewLens | null>(),
   ratified: boolean('ratified').notNull().default(false),
   ratificationNote: text('ratification_note'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index('review_decisions_review_idx').on(t.reviewId, t.createdAt)])
+
+// A person's own deferral of a review out of their queue: until a time, or
+// until the subject's content changes (its version moves off the stamp).
+// Per person; never touches the review itself.
+export const reviewDeferrals = pgTable('review_deferrals', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  reviewId: uuid('review_id').notNull().references(() => reviews.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  until: timestamp('until', { withTimezone: true }),
+  untilChanged: boolean('until_changed').notNull().default(false),
+  // Content stamp when deferred: 'v<version>' of the spec or plan.
+  subjectStamp: text('subject_stamp').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('review_deferrals_user_review_idx').on(t.userId, t.reviewId),
+])
 
 // First org-level configuration storage. One row per org, created on demand.
 export const orgSettings = pgTable('org_settings', {

@@ -1,4 +1,5 @@
 import { getAssetSpecs } from './specs'
+import type { DesignNotePattern } from '@/lib/review-metadata'
 import { sortTasks } from '@/lib/task-order'
 import { specEvents } from './schema'
 import { db } from './index'
@@ -1227,6 +1228,8 @@ export type AssetHistoryEntry = {
   /** design_note fields. */
   noteId?: string
   body?: string
+  /** The pattern decision a design note records, when it records one. */
+  pattern?: DesignNotePattern
   authorKind?: 'user' | 'agent'
   authorName?: string
   /** Anchor chip for design notes recorded against a plan. */
@@ -1294,6 +1297,7 @@ export async function getAssetHistory(assetId: string, userId: string): Promise<
         noteId: assetDesignLog.id,
         title: assetDesignLog.title,
         body: assetDesignLog.body,
+        pattern: assetDesignLog.pattern,
         authorKind: assetDesignLog.authorKind,
         authorName: users.name,
         releaseId: assetDesignLog.releaseId,
@@ -1389,6 +1393,7 @@ export async function getAssetHistory(assetId: string, userId: string): Promise<
       title: r.title,
       noteId: r.noteId,
       body: r.body,
+      ...(r.pattern ? { pattern: r.pattern } : {}),
       authorKind: r.authorKind as 'user' | 'agent',
       authorName: r.authorName ?? undefined,
       releaseId: r.releaseId ?? undefined,
@@ -2277,6 +2282,20 @@ export type AssetRecord = {
   debt: ReleaseWorkItemRow[]
   /** Resolved feature/enhancement items on this asset not yet graduated. */
   candidates: GraduationCandidate[]
+  /** The latest pattern decision per patternId, from design notes that carry one. */
+  patterns: AssetPatternDecision[]
+}
+
+export type AssetPatternDecision = {
+  patternId: string
+  patternName: string
+  sourceUrl?: string
+  decision: 'adopted' | 'rejected' | 'considered'
+  reason: string
+  specId?: string
+  specVersion?: number
+  noteId: string
+  decidedAt: string
 }
 
 /** The asset's current-state record: capability claims plus derived registers. */
@@ -2288,7 +2307,7 @@ export async function getAssetRecord(assetId: string, userId: string): Promise<A
   })
   if (!product) return null
 
-  const [capRows, itemRows] = await Promise.all([
+  const [capRows, itemRows, patternRows] = await Promise.all([
     db.query.assetCapabilities.findMany({
       where: eq(assetCapabilities.assetId, assetId),
       orderBy: desc(assetCapabilities.createdAt),
@@ -2305,7 +2324,27 @@ export async function getAssetRecord(assetId: string, userId: string): Promise<A
       })
       .from(workItems)
       .where(eq(workItems.assetId, assetId)),
+    db
+      .select({ id: assetDesignLog.id, pattern: assetDesignLog.pattern, createdAt: assetDesignLog.createdAt })
+      .from(assetDesignLog)
+      .where(and(eq(assetDesignLog.assetId, assetId), isNotNull(assetDesignLog.pattern)))
+      .orderBy(desc(assetDesignLog.createdAt)),
   ])
+
+  // The latest decision per patternId wins; the full trail stays in asset history.
+  const seenPatterns = new Set<string>()
+  const patterns: AssetPatternDecision[] = []
+  for (const row of patternRows) {
+    const p = row.pattern
+    if (!p || seenPatterns.has(p.patternId)) continue
+    seenPatterns.add(p.patternId)
+    patterns.push({
+      patternId: p.patternId, patternName: p.patternName, ...(p.sourceUrl ? { sourceUrl: p.sourceUrl } : {}),
+      decision: p.decision, reason: p.reason,
+      ...(p.specId ? { specId: p.specId } : {}), ...(p.specVersion ? { specVersion: p.specVersion } : {}),
+      noteId: row.id, decidedAt: row.createdAt.toISOString(),
+    })
+  }
 
   const linkedSpecs = await getAssetSpecs(assetId, userId)
   const graduated = new Set(capRows.map((c) => c.originWorkItemId).filter(Boolean))
@@ -2352,6 +2391,7 @@ export async function getAssetRecord(assetId: string, userId: string): Promise<A
       .filter((r) => (r.type === 'feature' || r.type === 'enhancement') && r.status === 'resolved' && !graduated.has(r.id))
       .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
       .map((r) => ({ workItemId: r.id, title: r.title, type: r.type, resolvedAt: r.updatedAt.toISOString() })),
+    patterns,
   }
 }
 

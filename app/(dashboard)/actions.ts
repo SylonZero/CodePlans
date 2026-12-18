@@ -973,7 +973,7 @@ export async function createApiKeyAction(formData: FormData) {
   const authUser = await requireUser()
   const { createApiKey } = await import('@/lib/mcp/auth')
   const name = (formData.get('name') as string) || 'Unnamed key'
-  const scope = formData.get('scope') === 'write' ? 'write' : 'read'
+  const scope = formData.get('scope') === 'write' ? 'write' : formData.get('scope') === 'review' ? 'review' : 'read'
   const key = await createApiKey(authUser.id, name, scope)
   revalidatePath('/settings')
   return key // plaintext shown once in the UI, never again

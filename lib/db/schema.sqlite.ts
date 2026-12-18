@@ -8,6 +8,7 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core'
 import { sql } from 'drizzle-orm'
+import type { CommentPattern, DesignNotePattern, ReviewLens } from '@/lib/review-metadata'
 
 // ---------------------------------------------------------------------------
 // Type aliases (SQLite has no native enum; TypeScript enforces the union)
@@ -40,7 +41,8 @@ export type ActorKind = 'user' | 'agent' | 'connector'
 export type ProductResponsibility = 'eng_manager' | 'architect' | 'contributor'
 export type CommentSubjectType = 'spec' | 'code_plan' | 'work_item' | 'release' | 'asset'
 export type CommentKind = 'comment' | 'suggestion' | 'question'
-export type CommentAnchor = { quote: string; prefix?: string; suffix?: string }
+/** A comment anchor: quoted spec text, or a section slug (from the spec's outline), or both. */
+export type CommentAnchor = { quote?: string; prefix?: string; suffix?: string; section?: string }
 export type ReviewSubjectType = 'spec' | 'code_plan'
 export type ReviewState = 'open' | 'changes_requested' | 'approved' | 'withdrawn' | 'stale'
 // 'self': the author reviews their own work because nobody else can see the product.
@@ -391,6 +393,8 @@ export const assetDesignLog = sqliteTable('asset_design_log', {
   codePlanId: text('code_plan_id').references(() => codePlans.id, { onDelete: 'set null' }),
   title: text('title').notNull(),
   body: text('body').notNull().default(''),
+  // A pattern decision filed with the note, when the note records one.
+  pattern: text('pattern', { mode: 'json' }).$type<DesignNotePattern | null>(),
   authorKind: text('author_kind').$type<'user' | 'agent'>().notNull().default('user'),
   authorId: text('author_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
@@ -656,6 +660,11 @@ export const comments = sqliteTable('comments', {
   kind: text('kind').$type<CommentKind>().notNull().default('comment'),
   authorId: text('author_id').references(() => users.id, { onDelete: 'set null' }),
   authorType: text('author_type').$type<'user' | 'agent'>().notNull().default('user'),
+  // How the comment was given: free text, documented values voice, chat, cli, ide.
+  channel: text('channel'),
+  // Review lens that produced the comment, and the pattern decision it raised.
+  lens: text('lens', { mode: 'json' }).$type<ReviewLens | null>(),
+  pattern: text('pattern', { mode: 'json' }).$type<CommentPattern | null>(),
   resolvedAt: integer('resolved_at', { mode: 'timestamp_ms' }),
   resolvedById: text('resolved_by_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull().$defaultFn(() => new Date()),
@@ -721,6 +730,10 @@ export const reviewParticipants = sqliteTable('review_participants', {
   decidedViaKeyId: text('decided_via_key_id').references(() => apiKeys.id, { onDelete: 'set null' }),
   decidedViaKeyName: text('decided_via_key_name'),
   decidedViaKeyPrefix: text('decided_via_key_prefix'),
+  // How the current decision was given: voice, chat, cli, ide, or null when not recorded.
+  decidedViaChannel: text('decided_via_channel'),
+  // Review lens that produced the current decision, when one did.
+  decidedViaLens: text('decided_via_lens', { mode: 'json' }).$type<ReviewLens | null>(),
   addedVia: text('added_via').$type<ReviewVia>(),
   // An approval given outside CodePlans, vouched for by an admin, architect or eng manager.
   ratified: integer('ratified', { mode: 'boolean' }).notNull().default(false),
@@ -744,10 +757,30 @@ export const reviewDecisions = sqliteTable('review_decisions', {
   viaKeyId: text('via_key_id').references(() => apiKeys.id, { onDelete: 'set null' }),
   viaKeyName: text('via_key_name'),
   viaKeyPrefix: text('via_key_prefix'),
+  // How the decision was given: voice, chat, cli, ide, or null when not recorded.
+  viaChannel: text('via_channel'),
+  // Review lens that produced the decision, when one did.
+  viaLens: text('via_lens', { mode: 'json' }).$type<ReviewLens | null>(),
   ratified: integer('ratified', { mode: 'boolean' }).notNull().default(false),
   ratificationNote: text('ratification_note'),
   createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull().$defaultFn(() => new Date()),
 }, (t) => [index('review_decisions_review_idx').on(t.reviewId, t.createdAt)])
+
+// A person's own deferral of a review out of their queue: until a time, or
+// until the subject's content changes (its version moves off the stamp).
+// Per person; never touches the review itself.
+export const reviewDeferrals = sqliteTable('review_deferrals', {
+  id: text('id').primaryKey().$defaultFn(() => crypto.randomUUID()),
+  reviewId: text('review_id').notNull().references(() => reviews.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  until: integer('until', { mode: 'timestamp_ms' }),
+  untilChanged: integer('until_changed', { mode: 'boolean' }).notNull().default(false),
+  // Content stamp when deferred: 'v<version>' of the spec or plan.
+  subjectStamp: text('subject_stamp').notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull().$defaultFn(() => new Date()),
+}, (t) => [
+  uniqueIndex('review_deferrals_user_review_idx').on(t.userId, t.reviewId),
+])
 
 // First org-level configuration storage. One row per org, created on demand.
 export const orgSettings = sqliteTable('org_settings', {

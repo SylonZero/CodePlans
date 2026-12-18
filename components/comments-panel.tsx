@@ -147,14 +147,16 @@ function CommentItem({ c, currentUserId, currentVersion, path, isReply }: {
       {c.authorType === 'agent' && <Badge variant="outline" className="h-5 gap-1 px-1.5 text-[10px]"><Bot className="h-3 w-3" />agent</Badge>}
       {c.kind !== 'comment' && <Badge variant="secondary" className={cn('h-5 px-1.5 text-[10px]', KIND_STYLES[c.kind])}>{KIND_LABELS[c.kind]}</Badge>}
       {c.reviewId && <Badge variant="outline" className="h-5 px-1.5 text-[10px]">Review note</Badge>}
-      <span className="text-muted-foreground">{timeAgo(c.createdAt)}{c.editedAt ? ' · edited' : ''}</span>
+      {c.lens && <Badge variant="outline" className="h-5 px-1.5 text-[10px]">lens: {c.lens.name}</Badge>}
+      {c.pattern && <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">pattern: {c.pattern.patternName} · {c.pattern.decision}</Badge>}
+      <span className="text-muted-foreground">{timeAgo(c.createdAt)}{c.editedAt ? ' · edited' : ''}{c.channel ? ` · via ${c.channel}` : ''}</span>
       {c.subjectVersion !== null && currentVersion !== null && c.subjectVersion !== currentVersion && (
         <span className="font-mono text-muted-foreground">on v{c.subjectVersion}</span>
       )}
     </div>
     {c.anchor && <div className={cn('flex items-start gap-2 rounded-md border-l-2 px-3 py-1.5 text-xs', c.anchorStatus === 'outdated' ? 'border-muted-foreground/40 bg-muted/30 text-muted-foreground' : 'border-accent bg-muted/50')}>
       <Quote className="mt-0.5 h-3 w-3 shrink-0" />
-      <span className={cn('line-clamp-3 italic', c.anchorStatus === 'outdated' && 'line-through decoration-muted-foreground/50')}>{c.anchor.quote}</span>
+      <span className={cn('line-clamp-3 italic', c.anchorStatus === 'outdated' && 'line-through decoration-muted-foreground/50')}>{c.anchor.quote ?? (c.anchor.section ? `§ ${c.anchor.section}` : '')}</span>
       {c.anchorStatus === 'outdated' && <span className="ml-auto shrink-0 not-italic">outdated</span>}
     </div>}
     {editing

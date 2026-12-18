@@ -3,7 +3,13 @@ import { db } from '@/lib/db'
 import { apiKeys } from '@/lib/db/schema'
 import { eq, and, isNull } from 'drizzle-orm'
 
-export type ApiKeyScope = 'read' | 'write'
+/**
+ * Key scopes. `read` reads; `write` creates, edits and deletes; `review` is a
+ * reviewer's sitting — read, decide on your reviews, comment, manage your own
+ * notifications, and nothing else. The scope column is unconstrained text in
+ * both dialects, so adding `review` needs no migration.
+ */
+export type ApiKeyScope = 'read' | 'write' | 'review'
 
 function hashKey(key: string): string {
   return createHash('sha256').update(key).digest('hex')

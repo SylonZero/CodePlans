@@ -7,9 +7,11 @@ import path from 'path'
 const root = path.resolve(__dirname, '../..')
 const pluginDir = path.join(root, 'plugins/codeplans')
 const skillsDir = path.join(pluginDir, 'skills')
-const route = readFileSync(path.join(root, 'app/api/mcp/[transport]/route.ts'), 'utf8')
+// Tool registration lives in lib/mcp/register-tools.ts; both the full route
+// (what the skills target) and the voice route register from it.
+const registration = readFileSync(path.join(root, 'lib/mcp/register-tools.ts'), 'utf8')
 
-const registeredTools = new Set([...route.matchAll(/server\.tool\(\s*'([a-z_]+)'/g)].map((m) => m[1]))
+const registeredTools = new Set([...registration.matchAll(/\btool\(\s*'([a-z_]+)'/g)].map((m) => m[1]))
 const skills = readdirSync(skillsDir).map((name) => ({ name, text: readFileSync(path.join(skillsDir, name, 'SKILL.md'), 'utf8') }))
 
 /** Reads `key: value` frontmatter, rejecting anything a strict YAML parser would read differently. */
