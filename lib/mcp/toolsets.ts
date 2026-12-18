@@ -12,6 +12,9 @@ export type Toolset = 'full' | 'voice'
  * listed already and join the voice set as they ship.
  */
 export const VOICE_TOOLS: readonly string[] = [
+  'list_products',
+  'get_product',
+  'get_asset',
   'get_my_work',
   'get_review_queue',
   'get_review',
