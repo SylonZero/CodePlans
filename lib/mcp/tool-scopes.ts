@@ -4,11 +4,20 @@
  * - `read`: the tool changes nothing; any key may call it.
  * - `review`: the tool acts for a reviewer sitting — decisions, comments,
  *   personal notification state. Review-scoped keys may call it.
- * - `write`: the tool creates, edits, moves or deletes work. Write keys only.
+ * - `write`: the tool creates, edits, moves or deletes work. Write keys only,
+ *   unless the tool is also in AUTHOR_TOOLS below.
  *
  * This table is the source of truth for what a review-scoped key can do. A
  * test asserts every registered tool appears in it, so a new tool that isn't
  * listed defaults to write-only and never leaks to a review key.
+ *
+ * Key scopes, from this table:
+ *
+ * - read key: `read` tools.
+ * - review key: `read` and `review` tools.
+ * - author key: `read` tools, plus the `review` and `write` tools listed in
+ *   AUTHOR_TOOLS.
+ * - write key: everything.
  */
 export type ToolScope = 'read' | 'review' | 'write'
 
@@ -103,6 +112,57 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
   graduate_work_item: 'write',
 }
 
+/**
+ * The tools an author-scoped key may call beyond every `read` tool: creating
+ * and editing specs, assets, plans, tasks and work items, plus discussion and
+ * the owner's own notification state. Default-deny: anything not listed here
+ * (deciding or approving reviews, deleting, archiving, restoring, activating,
+ * completing, superseding, graduating, moving, importing, product setup,
+ * responsibilities and every release tool) is refused, and so is any tool
+ * registered tomorrow until someone adds it here on purpose.
+ *
+ * Some listed tools also have a mode an author key can't use (a spec status
+ * of active or archived, a terminal task or work-item status, declining a
+ * work item); those are refused inside the tool with refuseAuthorMode.
+ */
+export const AUTHOR_TOOLS: ReadonlySet<string> = new Set([
+  // Discussion and the owner's own notification state (review tools).
+  'add_comment',
+  'resolve_comment',
+  'mark_notifications_done',
+  'snooze_notifications',
+  'defer_review_item',
+  // Specs
+  'create_spec',
+  'update_spec',
+  'link_spec',
+  'unlink_spec',
+  // Assets
+  'create_asset',
+  'update_asset',
+  'add_asset_dependency',
+  'remove_asset_dependency',
+  // Plans and tasks
+  'create_code_plan',
+  'update_code_plan',
+  'add_plan_asset',
+  'update_plan_asset',
+  'remove_plan_asset',
+  'create_task',
+  'update_task',
+  'update_task_status',
+  // Work items
+  'create_work_item',
+  'update_work_item',
+  'update_work_item_status',
+  'triage_work_item',
+  'link_work_item_to_plan',
+  'unlink_work_item_from_plan',
+  // Asset history and reviews
+  'record_design_note',
+  'request_review',
+])
+
 /** An unlisted tool is write-only, so a newly registered tool never reaches a review key by accident. */
 export function scopeOf(tool: string): ToolScope {
   return TOOL_SCOPES[tool] ?? 'write'
@@ -112,6 +172,38 @@ export function scopeOf(tool: string): ToolScope {
 export function isReviewKey(extra: ToolExtra): boolean {
   const scopes = extra.authInfo?.scopes ?? []
   return scopes.includes('review') && !scopes.includes('write')
+}
+
+/**
+ * An author-scoped key: creates and edits work, never deletes, archives,
+ * activates, ships, decides or approves. A key that also carries write is a
+ * write key.
+ */
+export function isAuthorKey(extra: ToolExtra): boolean {
+  const scopes = extra.authInfo?.scopes ?? []
+  return scopes.includes('author') && !scopes.includes('write')
+}
+
+/** True when an author-scoped key may call the tool: every read tool, plus AUTHOR_TOOLS. */
+export function authorMayCall(toolName: string): boolean {
+  return scopeOf(toolName) === 'read' || AUTHOR_TOOLS.has(toolName)
+}
+
+/** Refuse an author-scoped key on a tool outside its reach. Other keys pass through. */
+export function refuseForAuthorScope(toolName: string, extra: ToolExtra): void {
+  if (!isAuthorKey(extra)) return
+  if (authorMayCall(toolName)) return
+  throw new Error(`This API key is author-only: ${toolName} isn't available to it.`)
+}
+
+/**
+ * Refuse an author-scoped key on one mode of a tool it may otherwise call,
+ * e.g. activating a spec through update_spec. `what` completes the sentence
+ * "<tool> can't …".
+ */
+export function refuseAuthorMode(toolName: string, extra: ToolExtra, what: string): void {
+  if (!isAuthorKey(extra)) return
+  throw new Error(`This API key is author-only: ${toolName} can't ${what} with it. Use the app or a write key.`)
 }
 
 /**

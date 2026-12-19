@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm'
 import type { ZodRawShape } from 'zod'
 import { designNotePatternInput, lensInput, patternInput } from '@/lib/review-metadata'
 import { VOICE_TOOLS, type Toolset } from '@/lib/mcp/toolsets'
-import { isReviewKey, refuseForReviewScope, type ToolExtra } from '@/lib/mcp/tool-scopes'
+import { isAuthorKey, isReviewKey, refuseAuthorMode, refuseForAuthorScope, refuseForReviewScope, type ToolExtra } from '@/lib/mcp/tool-scopes'
 import { createSpec, updateSpec, supersedeSpec, linkSpec, unlinkSpec, getSpec, listSpecsWithReview, listSpecRevisions, getSpecRevision, specInput, specUpdateInput, specUpdateFields, specTargetType, specRelationshipType, SPEC_STATUSES, SUBJECT_REVIEW_STATES, DELIVERY_STATES } from '@/lib/db/specs'
 import type { ArtifactActor } from '@/lib/db/attribution'
 import { REVIEW_SECTIONS } from '@/lib/review-rank'
@@ -120,11 +120,24 @@ function canWriteKey(extra: ToolExtra) {
   return !!extra.authInfo?.scopes?.includes('write')
 }
 
+/**
+ * Write scope, or the author scope on a tool an author may use. Author keys
+ * were already refused at registration for tools outside their reach, and
+ * modes they can't use are refused inside the tool (refuseAuthorMode).
+ */
 function requireWrite(extra: ToolExtra) {
-  if (!extra.authInfo?.scopes?.includes('write')) {
+  if (!canWriteKey(extra) && !isAuthorKey(extra)) {
     throw new Error('This API key is read-only — a key with write scope is required.')
   }
 }
+
+/** The key kind that gets the bounded comment rules, for its error messages. */
+function boundedCommenter(extra: ToolExtra): string | null {
+  return isReviewKey(extra) ? 'Review keys' : isAuthorKey(extra) ? 'Author keys' : null
+}
+
+/** Statuses that close out a work item: an author key leaves those to a person or a write key. */
+const TERMINAL_WORK_ITEM_STATUSES = new Set(['resolved', 'wont_do'])
 
 
 /** True when the key may record the owner's decisions: write scope, or the review scope. */
@@ -133,12 +146,12 @@ function canDecideKey(extra: ToolExtra) {
 }
 
 /**
- * Write scope, or the review scope on a tool a reviewer may use. Read keys are
- * refused here with the usual message; review keys were already refused at
- * registration for tools outside their reach.
+ * Write scope, or the review or author scope on a tool that key may use. Read
+ * keys are refused here with the usual message; review and author keys were
+ * already refused at registration for tools outside their reach.
  */
 function requireActingKey(extra: ToolExtra) {
-  if (!canWriteKey(extra) && !isReviewKey(extra)) {
+  if (!canWriteKey(extra) && !isReviewKey(extra) && !isAuthorKey(extra)) {
     throw new Error('This API key is read-only — a key with write or review scope is required.')
   }
 }
@@ -175,14 +188,16 @@ type RegisterToolServer = { tool: (name: string, description: string, paramsSche
 export function registerTools(server: RegisterToolServer, toolset: Toolset = 'full'): string[] {
   const names: string[] = []
   // Wrapped registration: skips tools outside the toolset, records the name,
-  // and refuses a review-scoped key on a tool outside its reach before the
-  // handler runs. The schema stays generic so handler args keep their types.
+  // and refuses a review- or author-scoped key on a tool outside its reach
+  // before the handler runs. The schema stays generic so handler args keep
+  // their types.
   const tool = <S extends ZodRawShape>(name: string, description: string, paramsSchema: S, cb: (args: z.output<z.ZodObject<S>>, extra: ToolExtra) => Promise<unknown>) => {
     if (toolset === 'voice' && !VOICE_TOOLS.includes(name)) return
     names.push(name)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     server.tool(name, description, paramsSchema, async (args: any, extra: ToolExtra) => {
       refuseForReviewScope(name, extra)
+      refuseForAuthorScope(name, extra)
       return cb(args, extra)
     })
   }
@@ -191,7 +206,12 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       async (data, extra) => { requireWrite(extra); return json(await createSpec(data, uid(extra), 'agent')) })
     tool('update_spec', 'Update a spec. Changing title or body creates a new version (its text is kept in history, and approvals of the old text go stale). Changing only status, specType or area saves in place without a new version, so activating an approved spec keeps its approval. Use expectedVersion to reject stale edits. Superseded specs are read-only; use supersede_spec for a changed approach.', {
       id: z.string(), ...specUpdateFields,
-    }, async ({ id, ...data }, extra) => { requireWrite(extra); return json(await updateSpec(id, specUpdateInput.parse(data), uid(extra), 'agent', agent(extra).key)) })
+    }, async ({ id, ...data }, extra) => {
+      requireWrite(extra)
+      if (data.status === 'active') refuseAuthorMode('update_spec', extra, 'activate a spec')
+      if (data.status === 'archived') refuseAuthorMode('update_spec', extra, 'archive a spec')
+      return json(await updateSpec(id, specUpdateInput.parse(data), uid(extra), 'agent', agent(extra).key))
+    })
     tool('supersede_spec', 'Replace an approach: create a new draft at v1, preserve provenance and associations, and mark the old spec superseded. Delivery receipts stay on the old spec.', {
       oldId: z.string(), newBody: z.string().max(500_000), title: z.string().optional(),
     }, async ({ oldId, newBody, title }, extra) => { requireWrite(extra); return json(await supersedeSpec(oldId, newBody, title, uid(extra), 'agent')) })
@@ -285,16 +305,17 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
     }, async ({ mentionEmails, ...data }, extra) => {
       requireActingKey(extra)
       const userId = uid(extra)
-      if (isReviewKey(extra)) {
-        // A review key discusses specs and plans only, in bounded comments.
+      const bounded = boundedCommenter(extra)
+      if (bounded) {
+        // Review and author keys discuss specs and plans only, in bounded comments.
         if (data.subjectType !== 'spec' && data.subjectType !== 'code_plan') {
-          throw new Error('Review keys can comment on specs and code plans only.')
+          throw new Error(`${bounded} can comment on specs and code plans only.`)
         }
         if ((mentionEmails?.length ?? 0) > 3) {
-          throw new Error('Review keys can mention at most 3 people per comment.')
+          throw new Error(`${bounded} can mention at most 3 people per comment.`)
         }
         if (data.body.length > 4000) {
-          throw new Error('Review keys can write comments of at most 4,000 characters.')
+          throw new Error(`${bounded} can write comments of at most 4,000 characters.`)
         }
       }
       const { addComment } = await import('@/lib/db/comments')
@@ -307,9 +328,10 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
     }, async ({ id, resolved }, extra) => {
       requireActingKey(extra)
       const userId = uid(extra)
-      if (isReviewKey(extra)) {
-        // A review key resolves only its own threads, or threads on a subject
-        // it reviews. Reopening follows the same rule.
+      const bounded = boundedCommenter(extra)
+      if (bounded) {
+        // A review or author key resolves only its own threads, or threads on
+        // a subject it reviews. Reopening follows the same rule.
         const { db } = await import('@/lib/db')
         const { comments, reviews, reviewParticipants } = await import('@/lib/db/schema')
         const [comment] = await db.select().from(comments).where(eq(comments.id, id))
@@ -323,7 +345,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
               .limit(1)
             : []
           if (reviewing.length === 0) {
-            throw new Error('Review keys can resolve only threads they started, or threads on a subject they review.')
+            throw new Error(`${bounded} can resolve only threads they started, or threads on a subject they review.`)
           }
         }
       }
@@ -346,7 +368,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
     }, async ({ subjectType, subjectId }, extra) => {
       const { getReviewSummary } = await import('@/lib/db/reviews')
       const { audience: _a, ...summary } = await getReviewSummary(subjectType, subjectId, uid(extra))
-      // Through this key: a read-only key, or a product that blocks agent decisions, can't decide.
+      // Through this key: a read-only or author key, or a product that blocks agent decisions, can't decide.
       // A review key can decide, but never ratify.
       const agentOk = canDecideKey(extra) && summary.agentDecisions === 'allowed'
       return json({ ...summary, viewer: { ...summary.viewer, canDecide: summary.viewer.canDecide && agentOk, canRatify: summary.viewer.canRatify && agentOk && !isReviewKey(extra) } })
@@ -376,8 +398,11 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
         }
         return json(result)
       }
-      // A read-only key can read the queue but not decide anything in it.
-      const readOnly = <T extends { canDecide: boolean; canRatify: boolean }>(rows: T[]) => rows.map((r) => ({ ...r, canDecide: false, canRatify: false, note: 'This API key is read-only; decisions need a key with write scope.' }))
+      // A read-only or author key can read the queue but not decide anything in it.
+      const note = isAuthorKey(extra)
+        ? 'This API key is author-only; decisions need a key with review or write scope.'
+        : 'This API key is read-only; decisions need a key with write scope.'
+      const readOnly = <T extends { canDecide: boolean; canRatify: boolean }>(rows: T[]) => rows.map((r) => ({ ...r, canDecide: false, canRatify: false, note }))
       return json('items' in result ? { ...result, items: readOnly(result.items) } : { ...result, next: readOnly(result.next) })
     })
     tool('defer_review_item', "Defer one of the key owner's queued reviews until an ISO date or until the subject's content changes (or both): it leaves their queue and suggestedPass, and comes back when the time passes or the content changes. Per person; the review itself is untouched. Pass the reviewId from a queue row.", {
@@ -1021,6 +1046,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       },
       async ({ id, ownerEmail, externalKey, externalUrl, externalState, removeExternalRef, ...data }, extra) => {
         await requireWriteTo(extra, { workItemId: id }, ...(data.assetId ? [{ assetId: data.assetId }] : []))
+        if (data.status && TERMINAL_WORK_ITEM_STATUSES.has(data.status)) refuseAuthorMode('update_work_item', extra, `set a work item to ${data.status}`)
         const ownerId =
           ownerEmail === undefined ? undefined
           : ownerEmail === null ? null
@@ -1126,6 +1152,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       { id: z.string(), state: triageStateSchema, declineReason: declineReasonSchema.optional(), note: z.string().optional() },
       async ({ id, ...input }, extra) => {
         await requireWriteTo(extra, { workItemId: id })
+        if (input.state === 'declined') refuseAuthorMode('triage_work_item', extra, 'decline a work item')
         return intake(async () => (await triageWorkItem(id, input, { id: uid(extra), kind: 'agent' })) ?? { error: 'Work item not found' })
       },
     )
@@ -1136,6 +1163,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       { id: z.string(), status: z.enum(['open', 'planned', 'in_progress', 'resolved', 'wont_do']) },
       async ({ id, status }, extra) => {
         await requireWriteTo(extra, { workItemId: id })
+        if (TERMINAL_WORK_ITEM_STATUSES.has(status)) refuseAuthorMode('update_work_item_status', extra, `set a work item to ${status}`)
         const item = await updateWorkItemStatus(id, status, { id: uid(extra), kind: 'agent' })
         return json(item ?? { error: 'Not found, or mirrored from an external tracker — change it there.' })
       },
@@ -1260,6 +1288,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       { id: z.string(), status: z.enum(['not_started', 'in_progress', 'done']) },
       async ({ id, status }, extra) => {
         await requireWriteTo(extra, { taskId: id })
+        if (status === 'done') refuseAuthorMode('update_task_status', extra, 'mark a task done')
         const task = await updateTaskStatus(id, status, { id: uid(extra), kind: 'agent' })
         return json(task ?? { error: 'Not found, or mirrored from an external tracker — change it there.' })
       },

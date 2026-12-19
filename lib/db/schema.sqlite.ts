@@ -525,7 +525,7 @@ export const apiKeys = sqliteTable('api_keys', {
   name: text('name').notNull(),
   keyHash: text('key_hash').notNull().unique(),
   keyPrefix: text('key_prefix').notNull(),
-  scope: text('scope').$type<'read' | 'write'>().notNull().default('read'),
+  scope: text('scope').$type<'read' | 'write' | 'review' | 'author'>().notNull().default('read'),
   lastUsedAt: integer('last_used_at', { mode: 'timestamp' }),
   revokedAt: integer('revoked_at', { mode: 'timestamp' }),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),

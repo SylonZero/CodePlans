@@ -6,10 +6,13 @@ import { eq, and, isNull } from 'drizzle-orm'
 /**
  * Key scopes. `read` reads; `write` creates, edits and deletes; `review` is a
  * reviewer's sitting — read, decide on your reviews, comment, manage your own
- * notifications, and nothing else. The scope column is unconstrained text in
- * both dialects, so adding `review` needs no migration.
+ * notifications, and nothing else; `author` creates and edits specs, assets,
+ * plans, tasks and work items but never deletes, archives, activates, ships,
+ * decides or approves (lib/mcp/tool-scopes.ts). The scope column is
+ * unconstrained text in both dialects, so adding `review` and `author` needs
+ * no migration.
  */
-export type ApiKeyScope = 'read' | 'write' | 'review'
+export type ApiKeyScope = 'read' | 'write' | 'review' | 'author'
 
 function hashKey(key: string): string {
   return createHash('sha256').update(key).digest('hex')

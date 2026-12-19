@@ -1,7 +1,8 @@
 /**
  * Named toolsets: what a client *sees* registered. A key's scope
  * (lib/mcp/tool-scopes.ts) limits what it can *do*; the two are independent —
- * a review key on the full path still gets only review-scope actions.
+ * a review or author key on the full path still gets only the actions its
+ * scope allows.
  */
 export type Toolset = 'full' | 'voice'
 

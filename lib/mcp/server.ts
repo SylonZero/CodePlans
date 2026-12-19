@@ -30,7 +30,8 @@ export function createCodePlansMcpHandler(toolset: Toolset) {
         scopes:
           verified.scope === 'write' ? ['read', 'write']
             : verified.scope === 'review' ? ['read', 'review']
-              : ['read'],
+              : verified.scope === 'author' ? ['read', 'author']
+                : ['read'],
         extra: { userId: verified.userId, keyId: verified.keyId, keyName: verified.keyName, keyPrefix: verified.keyPrefix },
       }
     },
