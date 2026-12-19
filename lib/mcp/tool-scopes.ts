@@ -122,8 +122,10 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
  * registered tomorrow until someone adds it here on purpose.
  *
  * Some listed tools also have a mode an author key can't use (a spec status
- * of active or archived, a terminal task or work-item status, declining a
- * work item); those are refused inside the tool with refuseAuthorMode.
+ * of active or archived, a work item set to wont_do, declining a work item);
+ * those are refused inside the tool with refuseAuthorMode. Marking a task done
+ * and resolving a work item are allowed, so an assistant can close out its
+ * own work.
  */
 export const AUTHOR_TOOLS: ReadonlySet<string> = new Set([
   // Discussion and the owner's own notification state (review tools).

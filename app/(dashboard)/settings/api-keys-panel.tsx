@@ -109,7 +109,7 @@ export function ApiKeysPanel({ keys }: { keys: ApiKeyRow[] }) {
         )}
         {scope === 'author' && (
           <p className="text-xs text-muted-foreground">
-            Create and edit specs, plans, tasks and work items; can&apos;t delete, archive, activate, ship or approve.
+            Create and edit specs, plans, tasks and work items, close tasks and resolve work items; can&apos;t delete, archive, activate, ship or approve.
           </p>
         )}
 

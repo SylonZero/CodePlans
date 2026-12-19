@@ -126,11 +126,20 @@ describe('an author-scoped key on the full path', () => {
     await run('update_task', { id: task.id, priority: 'high' })
     const started = await run('update_task_status', { id: task.id, status: 'in_progress' })
     expect(started.status).toBe('in_progress')
+    // Closing out its own work: a task marked done.
+    const finished = await run('update_task_status', { id: task.id, status: 'done' })
+    expect(finished.status).toBe('done')
 
     // Work items
     const item = await run('create_work_item', { productId: F.productShared, title: 'Author item', type: 'bug' })
     await run('update_work_item', { id: item.id, severity: 'high', status: 'planned' })
     await run('update_work_item_status', { id: item.id, status: 'in_progress' })
+    // Resolving a work item, by either tool.
+    const resolved = await run('update_work_item_status', { id: item.id, status: 'resolved' })
+    expect(resolved.status).toBe('resolved')
+    const second = await run('create_work_item', { productId: F.productShared, title: 'Second item', type: 'bug' })
+    const resolvedByEdit = await run('update_work_item', { id: second.id, status: 'resolved' })
+    expect(resolvedByEdit.status).toBe('resolved')
     const external = await run('create_work_item', { productId: F.productShared, title: 'Outside report', type: 'bug', externalKey: 'forum:1' })
     await run('triage_work_item', { id: external.id, state: 'accepted' })
     await run('link_work_item_to_plan', { workItemId: item.id, codePlanId: plan.id })
@@ -162,15 +171,13 @@ describe('an author-scoped key on the full path', () => {
     expect(Array.isArray(products)).toBe(true)
   })
 
-  it('refuses the modes of authoring tools that activate, archive or close out work', async () => {
+  it('refuses the modes of authoring tools that activate, archive or dismiss work', async () => {
     const spec = await callJson('create_spec', { productId: F.productShared, title: 'Mode spec', body: 'Body', specType: 'feature' }, author)
     const item = await callJson('create_work_item', { productId: F.productShared, title: 'Mode item', type: 'bug' }, author)
     const external = await callJson('create_work_item', { productId: F.productShared, title: 'Outside', type: 'bug', externalKey: 'forum:2' }, author)
     const attempts: [string, unknown, string][] = [
       ['update_spec', { id: spec.id, status: 'active' }, "update_spec can't activate a spec"],
       ['update_spec', { id: spec.id, status: 'archived' }, "update_spec can't archive a spec"],
-      ['update_task_status', { id: F.task1, status: 'done' }, "update_task_status can't mark a task done"],
-      ['update_work_item_status', { id: item.id, status: 'resolved' }, "update_work_item_status can't set a work item to resolved"],
       ['update_work_item_status', { id: item.id, status: 'wont_do' }, "update_work_item_status can't set a work item to wont_do"],
       ['update_work_item', { id: item.id, status: 'wont_do' }, "update_work_item can't set a work item to wont_do"],
       ['triage_work_item', { id: external.id, state: 'declined', declineReason: 'spam', note: 'Spam' }, "triage_work_item can't decline a work item"],
@@ -183,10 +190,13 @@ describe('an author-scoped key on the full path', () => {
     // Nothing changed.
     const after = await callJson('get_spec', { id: spec.id }, author)
     expect(after.status).toBe('draft')
+    const items = (await callJson('list_work_items', { productId: F.productShared }, author)).items as { id: string, status: string, triageState: string | null }[]
+    expect(items.find((i) => i.id === item.id)?.status).toBe('open')
+    expect(items.find((i) => i.id === external.id)?.status).not.toBe('wont_do')
 
     // A write key still can.
-    const activated = await callJson('update_work_item_status', { id: item.id, status: 'resolved' }, bobWrite)
-    expect(activated.status).toBe('resolved')
+    const dismissed = await callJson('update_work_item_status', { id: item.id, status: 'wont_do' }, bobWrite)
+    expect(dismissed.status).toBe('wont_do')
   })
 
   it('comments within the review-key bounds', async () => {
