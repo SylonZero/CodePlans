@@ -136,8 +136,11 @@ function boundedCommenter(extra: ToolExtra): string | null {
   return isReviewKey(extra) ? 'Review keys' : isAuthorKey(extra) ? 'Author keys' : null
 }
 
-/** Statuses that close out a work item: an author key leaves those to a person or a write key. */
-const TERMINAL_WORK_ITEM_STATUSES = new Set(['resolved', 'wont_do'])
+/**
+ * Work-item statuses an author key may not set: dismissing an item is the
+ * team's call. Resolving an item the author's own work closed out is allowed.
+ */
+const AUTHOR_REFUSED_WORK_ITEM_STATUSES = new Set(['wont_do'])
 
 
 /** True when the key may record the owner's decisions: write scope, or the review scope. */
@@ -1046,7 +1049,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       },
       async ({ id, ownerEmail, externalKey, externalUrl, externalState, removeExternalRef, ...data }, extra) => {
         await requireWriteTo(extra, { workItemId: id }, ...(data.assetId ? [{ assetId: data.assetId }] : []))
-        if (data.status && TERMINAL_WORK_ITEM_STATUSES.has(data.status)) refuseAuthorMode('update_work_item', extra, `set a work item to ${data.status}`)
+        if (data.status && AUTHOR_REFUSED_WORK_ITEM_STATUSES.has(data.status)) refuseAuthorMode('update_work_item', extra, `set a work item to ${data.status}`)
         const ownerId =
           ownerEmail === undefined ? undefined
           : ownerEmail === null ? null
@@ -1163,7 +1166,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       { id: z.string(), status: z.enum(['open', 'planned', 'in_progress', 'resolved', 'wont_do']) },
       async ({ id, status }, extra) => {
         await requireWriteTo(extra, { workItemId: id })
-        if (TERMINAL_WORK_ITEM_STATUSES.has(status)) refuseAuthorMode('update_work_item_status', extra, `set a work item to ${status}`)
+        if (AUTHOR_REFUSED_WORK_ITEM_STATUSES.has(status)) refuseAuthorMode('update_work_item_status', extra, `set a work item to ${status}`)
         const item = await updateWorkItemStatus(id, status, { id: uid(extra), kind: 'agent' })
         return json(item ?? { error: 'Not found, or mirrored from an external tracker — change it there.' })
       },
@@ -1288,7 +1291,6 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       { id: z.string(), status: z.enum(['not_started', 'in_progress', 'done']) },
       async ({ id, status }, extra) => {
         await requireWriteTo(extra, { taskId: id })
-        if (status === 'done') refuseAuthorMode('update_task_status', extra, 'mark a task done')
         const task = await updateTaskStatus(id, status, { id: uid(extra), kind: 'agent' })
         return json(task ?? { error: 'Not found, or mirrored from an external tracker — change it there.' })
       },
