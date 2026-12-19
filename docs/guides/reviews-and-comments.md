@@ -204,5 +204,5 @@ post. Raw HTML is never rendered, and `@` mentions are still highlighted.
 
 The agent must never record a decision the person has not stated for that
 item. The queue holds the same review items as the My Work page, with the
-same keys, so an item dealt with in one leaves the other. A read-only key can
-use the queue but cannot decide.
+same keys, so an item dealt with in one leaves the other. A read-only or
+author key can use the queue but cannot decide.

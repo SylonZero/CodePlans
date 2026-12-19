@@ -394,7 +394,7 @@ See the [specs guide](docs/guides/using-specs.md) for editing, MCP, and migratio
 
 ## Connect an AI coding agent (MCP)
 
-CodePlans ships an MCP server at `/api/mcp/mcp` (Streamable HTTP, bearer-token auth). Create an API key in **Settings → API Keys** — the settings page shows these snippets with your host and freshly minted key pre-filled, for Claude Code, Cursor, Codex, GitHub Copilot, and Antigravity.
+CodePlans ships an MCP server at `/api/mcp/mcp` (Streamable HTTP, bearer-token auth). Create an API key in **Settings → API Keys** with a scope of read-only, review only, author (create and edit work, never delete, archive, activate, ship or approve) or read + write; see [key scopes](docs/guides/ai-agents.md#connecting). The settings page shows these snippets with your host and freshly minted key pre-filled, for Claude Code, Cursor, Codex, GitHub Copilot, and Antigravity.
 
 **Claude Code** (user scope — available in every project):
 

@@ -93,6 +93,7 @@ export function ApiKeysPanel({ keys }: { keys: ApiKeyRow[] }) {
             <SelectContent>
               <SelectItem value="read">Read-only</SelectItem>
               <SelectItem value="review">Review only</SelectItem>
+              <SelectItem value="author">Author</SelectItem>
               <SelectItem value="write">Read + write</SelectItem>
             </SelectContent>
           </Select>
@@ -104,6 +105,11 @@ export function ApiKeysPanel({ keys }: { keys: ApiKeyRow[] }) {
         {scope === 'review' && (
           <p className="text-xs text-muted-foreground">
             For voice and chat assistants: read, decide on your reviews, comment. Can&apos;t change or delete work.
+          </p>
+        )}
+        {scope === 'author' && (
+          <p className="text-xs text-muted-foreground">
+            Create and edit specs, plans, tasks and work items; can&apos;t delete, archive, activate, ship or approve.
           </p>
         )}
 

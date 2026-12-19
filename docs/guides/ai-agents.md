@@ -11,7 +11,16 @@ permission model to configure.
 
 ## Connecting
 
-Generate a key in **Settings → API Keys** (read-only or read/write scope).
+Generate a key in **Settings → API Keys** and pick its scope:
+
+| Scope | What the key can do |
+|-------|---------------------|
+| Read-only | Read everything you can see. |
+| Review only | Read, decide on your own reviews (never ratify or activate), comment, and manage your notifications. For voice and chat review sessions. |
+| Author | Read, and create and edit specs, assets, plans, tasks and work items; comment, request reviews, record design notes. Can't delete, archive, restore, activate, complete, ship, decide or approve, can't move a spec to active or archived, a task to done, or a work item to resolved or won't do, and can't decline a work item. For assistants that draft work for people to ratify. |
+| Read + write | Everything you can do. |
+
+The server enforces the scope on every call, whatever the client asks for.
 The page shows copy-paste connection snippets for Claude Code, Claude
 Desktop, Cursor, Codex CLI, GitHub Copilot (CLI + VS Code), and Antigravity.
 For Claude Code:
