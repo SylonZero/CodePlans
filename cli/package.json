@@ -1,6 +1,6 @@
 {
   "name": "@codeplans/cli",
-  "version": "0.7.17",
+  "version": "0.7.18",
   "description": "Command-line tool for CodePlans: script workspace setups, work with code plans, tasks and work items from your terminal.",
   "license": "MIT",
   "type": "module",
