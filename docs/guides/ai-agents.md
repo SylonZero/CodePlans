@@ -38,7 +38,7 @@ the server and adds the CodePlans [agent skills](agent-skills.md):
 `/plugin marketplace add SylonZero/CodePlans`, then
 `/plugin install codeplans@codeplans`.
 
-## The tool catalog (75 tools)
+## The tool catalog (87 tools)
 
 **Read** (any key):
 
@@ -50,7 +50,7 @@ the server and adds the CodePlans [agent skills](agent-skills.md):
 | Plans & tasks | `list_code_plans` · `get_code_plan` |
 | Releases & history | `list_releases` · `get_release` · `get_asset_history` |
 | Asset record | `get_asset_record` |
-| Specs | `get_spec` · `list_specs` · `list_spec_revisions` · `get_spec_revision` |
+| Specs | `get_spec` · `list_specs` · `list_spec_revisions` · `get_spec_revision` · `get_spec_outline` · `get_spec_section` · `diff_spec` |
 | People & reviews | `list_product_people` · `get_review` · `list_reviews` · `get_review_queue` · `list_comments` |
 | My work | `get_my_work` · `list_notifications` |
 
@@ -70,7 +70,7 @@ the server and adds the CodePlans [agent skills](agent-skills.md):
 | Collaboration | `add_comment` · `resolve_comment` · `request_review` |
 | Reviews (the key owner's own decisions) | `decide_review` · `approve_spec` · `add_reviewers` · `remove_reviewer` · `withdraw_review` |
 | Responsibilities | `assign_responsibility` · `remove_responsibility` |
-| Notifications | `mark_notifications_done` |
+| Notifications and queue (also review and author keys) | `mark_notifications_done` · `snooze_notifications` · `defer_review_item` · `undefer_review_item` |
 | Archive & delete | `archive_product` · `restore_product` · `archive_asset` · `restore_asset` · `delete_code_plan` · `delete_work_item` · `delete_task` · `delete_release` |
 
 Guardrails are enforced at the tool layer, not just the UI: mirrored items

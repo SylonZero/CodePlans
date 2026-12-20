@@ -4,7 +4,8 @@ import { eq } from 'drizzle-orm'
 import { runMigrations, seedFixtures, clearTables, F } from '@/tests/helpers/db'
 import { createApiKey } from '@/lib/mcp/auth'
 import { db } from '@/lib/db'
-import { specs } from '@/lib/db/schema'
+import { reviewDeferrals, reviews, specs } from '@/lib/db/schema'
+import { NOT_ACCESSIBLE_MESSAGE } from '@/lib/db/authz'
 import { POST } from '@/app/api/mcp/[transport]/route'
 
 // The voice session additions: speakable headlines and compact JSON (T5),
@@ -237,6 +238,84 @@ describe('snooze and defer (T7)', () => {
     const denied = await call('defer_review_item', { reviewId: review.id, untilChanged: true }, read.plaintext)
     expect(denied.isError).toBe(true)
     expect(denied.text).toContain('read-only')
+  })
+})
+
+describe('undefer', () => {
+  let aliceReview: string
+  let bobWrite: string
+  beforeEach(async () => {
+    aliceReview = (await createApiKey(F.alice, 'alice review', 'review')).plaintext
+    bobWrite = (await createApiKey(F.bob, 'bob write', 'write')).plaintext
+  })
+
+  it('brings a deferred review back into the queue and drops the deferred count', async () => {
+    const { review } = await bobReviewForAlice(bobWrite)
+    const reviewBefore = await db.select().from(reviews).where(eq(reviews.id, review.id))
+    const until = new Date(Date.now() + 86_400_000).toISOString()
+    await callJson('defer_review_item', { reviewId: review.id, until }, aliceReview)
+    const deferred = await callJson('get_review_queue', {}, aliceReview)
+    expect(deferred.total).toBe(0)
+    expect(deferred.deferred.total).toBe(1)
+
+    const undeferred = await callJson('undefer_review_item', { reviewId: review.id }, aliceReview)
+    expect(undeferred).toEqual({ undeferred: true, reviewId: review.id })
+
+    const back = await callJson('get_review_queue', {}, aliceReview)
+    expect(back.next.some((r: { reviewId: string }) => r.reviewId === review.id)).toBe(true)
+    expect(back.suggestedPass.length).toBeGreaterThan(0)
+    expect(back.deferred).toEqual({ total: 0, blocking: 0 })
+    const drill = await callJson('get_review_queue', { limit: 25 }, aliceReview)
+    expect(drill.items.some((r: { reviewId: string }) => r.reviewId === review.id)).toBe(true)
+    // The review itself is untouched.
+    expect(await db.select().from(reviews).where(eq(reviews.id, review.id))).toEqual(reviewBefore)
+  })
+
+  it('succeeds as a no-op when nothing is deferred, and is safe to repeat', async () => {
+    const { review } = await bobReviewForAlice(bobWrite)
+    const first = await callJson('undefer_review_item', { reviewId: review.id }, aliceReview)
+    expect(first).toEqual({ undeferred: false, reviewId: review.id, note: 'It was not deferred.' })
+
+    await callJson('defer_review_item', { reviewId: review.id, untilChanged: true }, aliceReview)
+    expect((await callJson('undefer_review_item', { reviewId: review.id }, aliceReview)).undeferred).toBe(true)
+    expect((await callJson('undefer_review_item', { reviewId: review.id }, aliceReview)).undeferred).toBe(false)
+    expect((await callJson('get_review_queue', {}, aliceReview)).deferred.total).toBe(0)
+  })
+
+  it("removes only the caller's own deferral", async () => {
+    const { review } = await bobReviewForAlice(bobWrite)
+    await callJson('defer_review_item', { reviewId: review.id, untilChanged: true }, aliceReview)
+    await callJson('defer_review_item', { reviewId: review.id, untilChanged: true }, bobWrite)
+
+    // Bob cancels his; alice's stays.
+    expect((await callJson('undefer_review_item', { reviewId: review.id }, bobWrite)).undeferred).toBe(true)
+    expect((await callJson('get_review_queue', {}, aliceReview)).deferred.total).toBe(1)
+    const rows = await db.select().from(reviewDeferrals).where(eq(reviewDeferrals.reviewId, review.id))
+    expect(rows.map((r) => r.userId)).toEqual([F.alice])
+
+    // Bob, with nothing left of his own, can't reach alice's.
+    expect((await callJson('undefer_review_item', { reviewId: review.id }, bobWrite)).undeferred).toBe(false)
+    expect((await callJson('get_review_queue', {}, aliceReview)).deferred.total).toBe(1)
+  })
+
+  it('refuses a review the caller cannot see, an unknown review, and a read-only key', async () => {
+    const { review } = await bobReviewForAlice(bobWrite)
+    await callJson('defer_review_item', { reviewId: review.id, untilChanged: true }, aliceReview)
+
+    const carol = (await createApiKey(F.carol, 'carol write', 'write')).plaintext
+    const outsider = await call('undefer_review_item', { reviewId: review.id }, carol)
+    expect(outsider.isError).toBe(true)
+    expect(outsider.text).toContain(NOT_ACCESSIBLE_MESSAGE)
+    const unknown = await call('undefer_review_item', { reviewId: 'no-such-review' }, aliceReview)
+    expect(unknown.isError).toBe(true)
+    expect(unknown.text).toContain(NOT_ACCESSIBLE_MESSAGE)
+    const read = await createApiKey(F.alice, 'read only', 'read')
+    const denied = await call('undefer_review_item', { reviewId: review.id }, read.plaintext)
+    expect(denied.isError).toBe(true)
+    expect(denied.text).toContain('read-only')
+
+    // None of that touched alice's deferral.
+    expect((await callJson('get_review_queue', {}, aliceReview)).deferred.total).toBe(1)
   })
 })
 
