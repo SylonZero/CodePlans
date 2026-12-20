@@ -8,9 +8,9 @@ export type Toolset = 'full' | 'voice'
 
 /**
  * The voice toolset, for a small local model driving a spoken review session.
- * Forward-declared: tools that are still being built (get_spec_outline,
- * get_spec_section, diff_spec, snooze_notifications, defer_review_item) are
- * listed already and join the voice set as they ship.
+ * A tool listed here joins the voice set only once it is registered, so a tool
+ * still being built can be listed ahead of shipping. defer_review_item ("not
+ * now") and undefer_review_item ("actually, bring that back") travel together.
  */
 export const VOICE_TOOLS: readonly string[] = [
   'list_products',
@@ -33,6 +33,7 @@ export const VOICE_TOOLS: readonly string[] = [
   'mark_notifications_done',
   'snooze_notifications',
   'defer_review_item',
+  'undefer_review_item',
   'search',
 ]
 

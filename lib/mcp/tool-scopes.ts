@@ -40,6 +40,7 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
   mark_notifications_done: 'review',
   snooze_notifications: 'review',
   defer_review_item: 'review',
+  undefer_review_item: 'review',
   list_comments: 'read',
   add_comment: 'review',
   resolve_comment: 'review',
@@ -134,6 +135,7 @@ export const AUTHOR_TOOLS: ReadonlySet<string> = new Set([
   'mark_notifications_done',
   'snooze_notifications',
   'defer_review_item',
+  'undefer_review_item',
   // Specs
   'create_spec',
   'update_spec',

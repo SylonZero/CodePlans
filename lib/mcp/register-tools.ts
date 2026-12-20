@@ -417,6 +417,13 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       const { deferReview } = await import('@/lib/db/deferrals')
       return json(await deferReview(uid(extra), reviewId, { until, untilChanged }))
     })
+    tool('undefer_review_item', "Cancel the key owner's deferral of a review (made with defer_review_item), so it comes back into their queue and suggestedPass right away. Per person; the review itself and other people's deferrals are untouched. Safe to repeat: with nothing deferred it succeeds with undeferred: false. Pass the reviewId from a queue row or from the defer_review_item result.", {
+      reviewId: z.string(),
+    }, async ({ reviewId }, extra) => {
+      requireActingKey(extra)
+      const { undeferReview } = await import('@/lib/db/deferrals')
+      return json(await undeferReview(uid(extra), reviewId))
+    })
     tool('decide_review', "Record the key owner's own decision on a review they are a reviewer on: approved, changes_requested (note required) or commented. Only record a decision the person has explicitly stated for this review; it is stored and shown as agent-recorded, with this key. expectedVersion is the version the person reviewed and is refused once the content has changed. ratified: true records an approval that was given outside CodePlans (org admins, the product's architects and engineering managers only) and needs ratificationNote: who approved, when and through what channel. Refused when the product blocks agent decisions.", {
       reviewId: z.string(),
       decision: z.enum(['approved', 'changes_requested', 'commented']),

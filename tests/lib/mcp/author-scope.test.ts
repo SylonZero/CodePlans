@@ -155,6 +155,7 @@ describe('an author-scoped key on the full path', () => {
     const comment = await run('add_comment', { subjectType: 'spec', subjectId: bobsSpec.id, body: 'Needs a summary.' })
     await run('resolve_comment', { id: comment.id, resolved: true })
     await run('defer_review_item', { reviewId: opened.id, untilChanged: true })
+    await run('undefer_review_item', { reviewId: opened.id })
     const notifications = (await callJson('list_notifications', {}, author)).notifications as { id: string }[]
     expect(notifications.length).toBeGreaterThan(0)
     await run('snooze_notifications', { ids: [notifications[0].id], until: new Date(Date.now() + 86_400_000).toISOString() })

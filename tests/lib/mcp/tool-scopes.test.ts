@@ -26,7 +26,7 @@ describe('the tool scope table', () => {
   })
 
   it('marks the review-sitting tools as review scope', () => {
-    for (const name of ['mark_notifications_done', 'add_comment', 'resolve_comment', 'decide_review', 'approve_spec']) {
+    for (const name of ['mark_notifications_done', 'add_comment', 'resolve_comment', 'decide_review', 'approve_spec', 'defer_review_item', 'undefer_review_item']) {
       expect(TOOL_SCOPES[name]).toBe('review')
     }
   })
@@ -76,7 +76,7 @@ describe('the author scope', () => {
   // The boundary, spelled out: what an author key may call beyond read tools,
   // and what it never may.
   const allowed = [
-    'add_comment', 'resolve_comment', 'mark_notifications_done', 'snooze_notifications', 'defer_review_item',
+    'add_comment', 'resolve_comment', 'mark_notifications_done', 'snooze_notifications', 'defer_review_item', 'undefer_review_item',
     'create_spec', 'update_spec', 'link_spec', 'unlink_spec',
     'create_asset', 'update_asset', 'add_asset_dependency', 'remove_asset_dependency',
     'create_code_plan', 'update_code_plan', 'add_plan_asset', 'update_plan_asset', 'remove_plan_asset',
@@ -154,6 +154,15 @@ describe('the voice toolset', () => {
     expect(voice).not.toContain('create_spec')
     expect(voice).not.toContain('delete_code_plan')
     expect(voice).not.toContain('request_review')
+  })
+
+  it('registers every declared voice tool, with defer and undefer side by side', () => {
+    const voice = registerTools(fakeServer().server, 'voice')
+    expect(voice).toHaveLength(VOICE_TOOLS.length)
+    expect(voice).toHaveLength(22)
+    expect(voice).toContain('defer_review_item')
+    expect(voice).toContain('undefer_review_item')
+    expect(VOICE_TOOLS.indexOf('undefer_review_item')).toBe(VOICE_TOOLS.indexOf('defer_review_item') + 1)
   })
 
   it('offers a voice client every review-sitting tool', () => {
