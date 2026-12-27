@@ -9,5 +9,5 @@ export default async function TasksRedirect({ searchParams }: { searchParams: Pr
   const raw = (await searchParams).task
   const id = typeof raw === 'string' ? raw : undefined
   const task = id ? await db.query.tasks.findFirst({ where: eq(tasks.id, id), columns: { codePlanId: true, workItemId: true } }) : undefined
-  redirect(!task ? '/plans' : task.codePlanId ? `/plans/${task.codePlanId}?task=${id}` : `/work-items?item=${task.workItemId}`)
+  redirect(!task ? '/plans' : task.codePlanId ? `/plans/${task.codePlanId}?task=${id}` : `/work-items?item=${task.workItemId}&task=${id}`)
 }

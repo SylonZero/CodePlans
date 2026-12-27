@@ -132,6 +132,8 @@ describe('an author-scoped key on the full path', () => {
 
     // Work items
     const item = await run('create_work_item', { productId: F.productShared, title: 'Author item', type: 'bug' })
+    const planned = await run('plan_work_item', { workItemId: item.id, tasks: [{ title: 'First step' }, { title: 'Second step' }] })
+    await run('reorder_tasks', { workItemId: item.id, taskIds: planned.tasks.map((t: { id: string }) => t.id).reverse() })
     await run('update_work_item', { id: item.id, severity: 'high', status: 'planned' })
     await run('update_work_item_status', { id: item.id, status: 'in_progress' })
     // Resolving a work item, by either tool.

@@ -16,7 +16,9 @@ import {
   getProducts,
   getProduct,
   getProductDependencyEdges,
+  getWorkItem,
   getWorkItems,
+  getTasks,
   getCodePlans,
   getCodePlan,
   getImpactedAssets,
@@ -24,6 +26,7 @@ import {
   getRelease,
   getAssetHistory,
   getAssetRecord,
+  type TaskWithContext,
 } from '@/lib/db/queries'
 import {
   createProduct,
@@ -47,6 +50,9 @@ import {
   updateCodePlan,
   deleteCodePlan,
   createTask,
+  planWorkItem,
+  moveTask,
+  reorderTasks,
   updateTask,
   updateTaskStatus,
   deleteTask,
@@ -66,6 +72,7 @@ import {
 import { getAssetOptions, getAssetDetail } from '@/lib/db/queries'
 import { completePlan, shipRelease, type CloseOutResult } from '@/lib/db/close-out'
 import { search, SEARCH_TYPES } from '@/lib/db/search'
+import { taskOwner } from '@/lib/db/plan-tasks'
 import { resolveAssigneeEmail } from '@/lib/mcp/users'
 import { paginate, compactWorkItem, compactSpec, DEFAULT_LIMIT, MAX_LIMIT } from '@/lib/mcp/list-shape'
 import { TRIAGE_STATES, DECLINE_REASONS, IntakeError, importExternalWorkItems, triageWorkItem } from '@/lib/db/intake'
@@ -92,6 +99,11 @@ function closeOutResult(c: CloseOutResult) {
       ? { closeOutHint: 'These linked work items are still open. Resolve the ones this delivered (resolveLinkedWorkItems, or update_work_item_status) and leave real follow-ups open.' }
       : {}),
   }
+}
+
+/** A work item's task without what the item around it already says. */
+function taskRow({ workItemId: _item, workItemTitle: _title, codePlanId: _plan, planId: _planId, planTitle: _planTitle, planStatus: _planStatus, ...task }: TaskWithContext) {
+  return task
 }
 
 /** Guard: the key's user must be able to see the product. */
@@ -547,7 +559,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'list_work_items',
-      'List work items (features, bugs, UX issues, tech debt), newest activity first, with optional filters. Returns { items, total, nextCursor }. Rows are compact by default (id, title, type, severity, status, asset, area, tags, origin, triage state, external key); pass fields: "full" for descriptions and linked plans. Pass nextCursor back as cursor for the next page.',
+      'List work items (features, bugs, UX issues, tech debt), newest activity first, with optional filters. Returns { items, total, nextCursor }. Rows are compact by default (id, title, type, severity, status, asset, area, tags, origin, triage state, external key, how many tasks it has and how many are done); pass fields: "full" for descriptions and linked plans. Pass nextCursor back as cursor for the next page.',
       {
         productId: z.string().optional(),
         type: z.enum(['feature', 'bug', 'enhancement', 'ux', 'tech_debt']).optional(),
@@ -564,6 +576,17 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       async ({ fields, limit, cursor, ...filters }, extra) => {
         const page = paginate(await getWorkItems(uid(extra), filters), { limit, cursor })
         return json(fields === 'full' ? page : { ...page, items: page.items.map(compactWorkItem) })
+      },
+    )
+
+    tool(
+      'get_work_item',
+      'Full detail for one work item: description, linked plans, and its tasks in the order to do them.',
+      { id: z.string() },
+      async ({ id }, extra) => {
+        const item = await getWorkItem(id, uid(extra))
+        if (!item) return json({ error: 'Work item not found or not accessible' })
+        return json({ ...item, tasks: (await getTasks(uid(extra), { workItemId: id })).map(taskRow) })
       },
     )
 
@@ -600,7 +623,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'get_code_plan',
-      'Full detail for one code plan: tasks, per-asset branches/PRs, linked work items, and impacted (dependent) assets.',
+      'Full detail for one code plan: tasks, per-asset branches/PRs, linked work items, and impacted (dependent) assets. Tasks come in the order to do them: first the plan\'s own (codePlanId set), then each linked work item\'s (workItemId and workItemTitle set). unplannedWorkItemCount is how many open linked work items have no tasks yet.',
       { id: z.string() },
       async ({ id }, extra) => {
         const userId = uid(extra)
@@ -610,7 +633,8 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
           getImpactedAssets(id),
           getWorkItems(userId, { planId: id }),
         ])
-        return json({ ...plan, impactedAssets, linkedWorkItems })
+        const { workItemGroups: _groups, ...detail } = plan
+        return json({ ...detail, impactedAssets, linkedWorkItems })
       },
     )
 
@@ -993,7 +1017,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'delete_code_plan',
-      'Permanently delete a code plan, including its tasks and target-asset/PR tracking. Linked work items are unlinked, not deleted. Returns what was affected. Cannot be undone; only the plan creator, or an org owner/admin, may delete it.',
+      'Permanently delete a code plan, including its own tasks and target-asset/PR tracking. Linked work items are unlinked, not deleted, and keep their tasks. Returns what was affected. Cannot be undone; only the plan creator, or an org owner/admin, may delete it.',
       { id: z.string() },
       async ({ id }, extra) => {
         await requireWriteTo(extra, { codePlanId: id })
@@ -1181,12 +1205,11 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'delete_work_item',
-      'Permanently delete a work item — unlinks it from any plans and specs first. Returns how many plan links and spec links were removed. Cannot be undone; only the reporter/owner, or an org owner/admin, may delete it. Consider whether the item should be marked wont_do instead.',
+      'Permanently delete a work item and its tasks — unlinks it from any plans and specs first. Returns how many tasks, plan links and spec links were removed. Cannot be undone; only the reporter/owner, or an org owner/admin, may delete it. Consider whether the item should be marked wont_do instead.',
       { id: z.string() },
       async ({ id }, extra) => {
         await requireWriteTo(extra, { workItemId: id })
         const userId = uid(extra)
-        const { getWorkItem } = await import('@/lib/db/queries')
         const item = await getWorkItem(id, userId)
         if (!item) return json({ error: 'Work item not found or not accessible' })
         if (!(await canDeleteWorkItem(userId, id))) {
@@ -1201,13 +1224,13 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
         ])
         const deleted = await deleteWorkItem(id, { id: userId, kind: 'agent' })
         if (!deleted) return json({ error: 'Work item not found' })
-        return json({ deleted: true, id, unlinkedPlanCount: linkedPlans.length, unlinkedSpecCount: linkedSpecs.length })
+        return json({ deleted: true, id, deletedTaskCount: item.taskCount, unlinkedPlanCount: linkedPlans.length, unlinkedSpecCount: linkedSpecs.length })
       },
     )
 
     tool(
       'link_work_item_to_plan',
-      'Link a work item to a code plan (many-to-many).',
+      'Link a work item to a code plan that delivers it (many-to-many). The item\'s tasks then show in the plan\'s task list and count toward its progress, so leave follow-ups the plan won\'t deliver unlinked.',
       { workItemId: z.string(), codePlanId: z.string() },
       async ({ workItemId, codePlanId }, extra) => {
         await requireWriteTo(extra, { workItemId }, { codePlanId })
@@ -1239,10 +1262,49 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
     )
 
     tool(
-      'create_task',
-      'Add a task to a code plan. assigneeEmail must be a workspace member.',
+      'plan_work_item',
+      'Break a work item into tasks: the technical steps to build it, in the order to do them. Works before the item is in any code plan; once it is linked to one, the tasks show there. A title the item already has keeps that task, and new tasks go after the one listed before them, so it is safe to call again with a longer list. Returns all the item\'s tasks in order.',
       {
-        codePlanId: z.string(),
+        workItemId: z.string(),
+        tasks: z.array(z.object({
+          title: z.string().min(1),
+          description: z.string().default('').describe('What to change and where: files, functions, schema, tests'),
+          priority: z.enum(['low', 'medium', 'high', 'critical']).default('medium'),
+          assetId: z.string().optional(),
+          assigneeEmail: z.string().optional(),
+          estimatedEffort: z.number().optional().describe('Hours'),
+          tags: z.array(z.string()).default([]),
+        })).min(1).max(100),
+      },
+      async ({ workItemId, tasks }, extra) => {
+        await requireWriteTo(extra, { workItemId }, ...tasks.flatMap((t) => (t.assetId ? [{ assetId: t.assetId }] : [])))
+        const planned = []
+        for (const { assigneeEmail, ...task } of tasks) {
+          planned.push({ ...task, assigneeId: assigneeEmail ? await resolveAssigneeEmail(uid(extra), assigneeEmail) : undefined })
+        }
+        await planWorkItem(workItemId, planned, { id: uid(extra), kind: 'agent' })
+        return json({ workItemId, tasks: (await getTasks(uid(extra), { workItemId })).map(taskRow) })
+      },
+    )
+
+    tool(
+      'reorder_tasks',
+      'Set the order of a work item\'s tasks, or of a code plan\'s own tasks. Give exactly one of workItemId and codePlanId, and the task ids in the order wanted; tasks left out follow in their current order. Returns every task id in the new order.',
+      { workItemId: z.string().optional(), codePlanId: z.string().optional(), taskIds: z.array(z.string()).min(1) },
+      async ({ taskIds, ...target }, extra) => {
+        const owner = taskOwner(target)
+        await requireWriteTo(extra, owner)
+        return json({ ...owner, taskIds: await reorderTasks(owner, taskIds, { id: uid(extra), kind: 'agent' }) })
+      },
+    )
+
+    tool(
+      'create_task',
+      'Add one task to a work item (a step of building it) or to a code plan (work that belongs to the plan itself, such as setup or a release step). Give exactly one of workItemId and codePlanId. It goes last unless afterTaskId says otherwise. To break a work item into several tasks, use plan_work_item. assigneeEmail must be a workspace member.',
+      {
+        workItemId: z.string().optional(),
+        codePlanId: z.string().optional(),
+        afterTaskId: z.string().nullable().optional().describe('Place it after this task of the same work item or plan; null for first'),
         title: z.string(),
         description: z.string().default(''),
         priority: z.enum(['low', 'medium', 'high', 'critical']).default('medium'),
@@ -1254,7 +1316,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
         tags: z.array(z.string()).default([]),
       },
       async ({ assigneeEmail, ...args }, extra) => {
-        await requireWriteTo(extra, { codePlanId: args.codePlanId }, ...(args.assetId ? [{ assetId: args.assetId }] : []))
+        await requireWriteTo(extra, taskOwner(args), ...(args.assetId ? [{ assetId: args.assetId }] : []))
         const assigneeId = assigneeEmail
           ? await resolveAssigneeEmail(uid(extra), assigneeEmail)
           : undefined
@@ -1264,9 +1326,11 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'update_task',
-      'Edit a task: title/description/priority/effort/assignee (by email; null email unassigns). Mirrored tasks: only assignee, priority, effort, and asset are editable.',
+      'Edit a task: title/description/priority/effort/assignee (by email; null email unassigns). workItemId or codePlanId moves it to that work item or plan, at the end of its tasks. Mirrored tasks: only assignee, priority, effort, and asset are editable.',
       {
         id: z.string(),
+        workItemId: z.string().optional(),
+        codePlanId: z.string().optional(),
         title: z.string().optional(),
         description: z.string().optional(),
         priority: z.enum(['low', 'medium', 'high', 'critical']).optional(),
@@ -1279,33 +1343,42 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
         percentComplete: z.number().int().min(0).max(100).optional(),
         tags: z.array(z.string()).optional(),
       },
-      async ({ id, assigneeEmail, ...data }, extra) => {
-        await requireWriteTo(extra, { taskId: id })
+      async ({ id, assigneeEmail, workItemId, codePlanId, ...data }, extra) => {
+        const owner = workItemId || codePlanId ? taskOwner({ workItemId, codePlanId }) : null
+        await requireWriteTo(extra, { taskId: id }, ...(owner ? [owner] : []))
         const assigneeId =
           assigneeEmail === undefined
             ? undefined
             : assigneeEmail === null
               ? null
               : await resolveAssigneeEmail(uid(extra), assigneeEmail)
-        const task = await updateTask(id, { ...data, ...(assigneeId !== undefined ? { assigneeId } : {}) }, { id: uid(extra), kind: 'agent' })
+        const actor = { id: uid(extra), kind: 'agent' as const }
+        if (owner) await moveTask(id, owner, actor)
+        const task = await updateTask(id, { ...data, ...(assigneeId !== undefined ? { assigneeId } : {}) }, actor)
         return json(task ?? { error: 'Task not found' })
       },
     )
 
     tool(
       'update_task_status',
-      'Set a native task status. Mirrored tasks must be changed in their external tracker.',
+      'Set a native task status. Starting a work item\'s task moves an open or planned item to in_progress; finishing the last one leaves resolving the item to you. Mirrored tasks must be changed in their external tracker.',
       { id: z.string(), status: z.enum(['not_started', 'in_progress', 'done']) },
       async ({ id, status }, extra) => {
         await requireWriteTo(extra, { taskId: id })
         const task = await updateTaskStatus(id, status, { id: uid(extra), kind: 'agent' })
-        return json(task ?? { error: 'Not found, or mirrored from an external tracker — change it there.' })
+        if (!task) return json({ error: 'Not found, or mirrored from an external tracker — change it there.' })
+        const item = status === 'done' && task.workItemId ? await getWorkItem(task.workItemId, uid(extra)) : null
+        const finished = item && item.completedTaskCount === item.taskCount && !['resolved', 'wont_do'].includes(item.status)
+        return json({
+          ...task,
+          ...(finished ? { workItemHint: `Every task of "${item.title}" is done. If that covers it, resolve it: update_work_item_status, id ${item.id}.` } : {}),
+        })
       },
     )
 
     tool(
       'delete_task',
-      'Permanently delete a task from its plan. Cannot be undone; only the assignee/creator, or an org owner/admin, may delete it.',
+      'Permanently delete a task from its work item or plan. Cannot be undone; only the assignee/creator, or an org owner/admin, may delete it.',
       { id: z.string() },
       async ({ id }, extra) => {
         await requireWriteTo(extra, { taskId: id })
@@ -1537,7 +1610,6 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       { workItemId: z.string(), sourceSpecId: z.string().optional(), sourceSpecVersion: z.number().int().positive().optional() },
       async ({ workItemId, sourceSpecId, sourceSpecVersion }, extra) => {
         await requireWriteTo(extra, { workItemId })
-        const { getWorkItem } = await import('@/lib/db/queries')
         if (!await getWorkItem(workItemId, uid(extra))) return json({ error: 'Work item not found or not accessible' })
         return json(await graduateWorkItem(workItemId, sourceSpecId, { id: uid(extra), kind: 'agent' }, { sourceSpecVersion }))
       },

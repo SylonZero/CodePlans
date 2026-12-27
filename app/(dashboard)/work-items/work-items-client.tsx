@@ -115,6 +115,7 @@ export function WorkItemsClient({
     if (!openItemId) return
     const params = new URLSearchParams(window.location.search)
     params.delete('item')
+    params.delete('task')
     const q = params.toString()
     window.history.pushState(null, '', q ? `/work-items?${q}` : '/work-items')
   }, [openItemId])
@@ -410,6 +411,9 @@ export function WorkItemsClient({
                   <Badge variant="secondary" className={cn('text-xs', statusStyles[item.status])}>
                     {statusLabel(item.status)}
                   </Badge>
+                  {item.taskCount > 0 && (
+                    <div className="mt-0.5 whitespace-nowrap text-xs text-muted-foreground">{item.completedTaskCount} of {item.taskCount} tasks</div>
+                  )}
                 </TableCell>
                 <TableCell className="hidden whitespace-nowrap text-xs text-muted-foreground lg:table-cell" title={item.createdAt} suppressHydrationWarning>{timeAgo(item.createdAt)}</TableCell>
                 <TableCell className="hidden whitespace-nowrap text-xs text-muted-foreground lg:table-cell" title={item.updatedAt} suppressHydrationWarning>{timeAgo(item.updatedAt)}</TableCell>

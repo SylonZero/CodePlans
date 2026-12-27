@@ -44,6 +44,11 @@ describe('planStaleReason', () => {
     expect(planStaleReason(plan('draft', 3, 3))).toBeNull()
   })
 
+  it('is not all done while an open linked work item has no tasks', () => {
+    expect(planStaleReason({ ...plan('active', 3, 3), unplannedWorkItemCount: 1 })).toBeNull()
+    expect(planStaleReason({ ...plan('active', 3, 3), unplannedWorkItemCount: 0 })).toBe('all_tasks_done')
+  })
+
   it('a draft or active plan on a shipped release is stale', () => {
     expect(planStaleReason(plan('active', 1, 3, 'shipped'))).toBe('release_shipped')
     expect(planStaleReason(plan('draft', 0, 0, 'shipped'))).toBe('release_shipped')

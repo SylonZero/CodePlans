@@ -192,6 +192,8 @@ export interface CodePlan extends Attribution {
   progress: number
   taskCount: number
   completedTaskCount: number
+  /** Open linked work items without any tasks yet. */
+  unplannedWorkItemCount: number
   creatorId: string
   assigneeIds: string[]
   createdAt: string

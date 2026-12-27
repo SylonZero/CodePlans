@@ -5,13 +5,13 @@ import { describe, it, expect } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { db } from '@/lib/db/index'
-import { users, organizations, organizationMembers, products, codePlans, tasks, syncLog } from '@/lib/db/schema'
+import { users, organizations, organizationMembers, products, codePlans, tasks, workItems, syncLog } from '@/lib/db/schema'
 import {
-  createTask, createWorkItem, deleteCodePlan, deleteTask, deleteWorkItem, linkWorkItemToPlan, moveTask, moveTaskAfter,
+  createTask, createWorkItem, planWorkItem, updateTask, deleteCodePlan, deleteTask, deleteWorkItem, linkWorkItemToPlan, moveTask, moveTaskAfter,
   reorderTasks, unlinkWorkItemFromPlan, updateTaskStatus, updateWorkItemStatus,
 } from '@/lib/db/mutations'
 import { assertCanWrite, canDeleteTask, productIdFor } from '@/lib/db/authz'
-import { getAnalytics, getCodePlan, getCodePlans, getDashboardStats, getTasks } from '@/lib/db/queries'
+import { getAnalytics, getCodePlan, getCodePlans, getDashboardStats, getTasks, getWorkItem } from '@/lib/db/queries'
 import { getMyWork } from '@/lib/db/my-work'
 import { search } from '@/lib/db/search'
 import { setProductWorkflowLevel } from '@/lib/db/workflow'
@@ -169,7 +169,7 @@ export function taskOwnerSuite(label: string) {
       await db.update(tasks).set({ assigneeId: s.userId }).where(eq(tasks.id, looseId))
 
       const hits = (await search(s.userId, `Rewire ${s.tag}`)).results
-      expect(hits).toEqual([expect.objectContaining({ type: 'task', id: taskId, url: `/work-items?item=${itemId}`, context: 'Item' })])
+      expect(hits).toEqual([expect.objectContaining({ type: 'task', id: taskId, url: `/work-items?item=${itemId}&task=${taskId}`, context: 'Item' })])
 
       const groups = (await getMyWork(s.userId)).inFlight.taskGroups
       expect(groups.map((g) => [g.planId, g.tasks.map((t) => t.id)])).toEqual([[planId, [taskId]]])
@@ -256,6 +256,71 @@ export function taskOwnerSuite(label: string) {
       const [onPlan] = await s.add({ codePlanId: planId }, 'Step')
       expect(again).toBe(a)
       expect(onPlan).not.toBe(a)
+    })
+  })
+
+  describe(`planning a work item (${label})`, () => {
+    const step = (title: string) => ({ title, description: '', priority: 'medium' as const, tags: [] })
+    const itemOf = async (s: Awaited<ReturnType<typeof seed>>, id: string) => (await getWorkItem(id, s.userId))!
+
+    it('adds the tasks in order, and a longer list fills in the gaps', async () => {
+      const s = await seed()
+      const itemId = await s.item('Item')
+      const titles = async () => (await getTasks(s.userId, { workItemId: itemId })).map((t) => t.title)
+      await planWorkItem(itemId, [step('Schema'), step('UI')], s.actor)
+      expect(await titles()).toEqual(['Schema', 'UI'])
+      await planWorkItem(itemId, [step('Schema'), step('API'), step('UI'), step('Docs')], s.actor)
+      expect(await titles()).toEqual(['Schema', 'API', 'UI', 'Docs'])
+      expect(await itemOf(s, itemId)).toMatchObject({ taskCount: 4, completedTaskCount: 0 })
+    })
+
+    it('counts an open item without tasks as unplanned work of its plan', async () => {
+      const s = await seed()
+      const planId = await s.plan('Plan')
+      const [prep] = await s.add({ codePlanId: planId }, 'Prep')
+      await updateTaskStatus(prep, 'done', s.actor)
+      const listed = async () => (await getCodePlans(s.userId)).find((p) => p.id === planId)!
+      expect(await listed()).toMatchObject({ unplannedWorkItemCount: 0, stale: 'all_tasks_done' })
+
+      const itemId = await s.item('Item', [planId])
+      expect(await listed()).toMatchObject({ unplannedWorkItemCount: 1, progress: 100 })
+      expect((await listed()).stale).toBeUndefined()
+      const detail = (await getCodePlan(planId, s.userId))!
+      expect(detail.unplannedWorkItemCount).toBe(1)
+      expect(detail.workItemGroups).toEqual([expect.objectContaining({ id: itemId, title: 'Item', status: 'open' })])
+
+      await planWorkItem(itemId, [step('Step')], s.actor)
+      expect(await listed()).toMatchObject({ unplannedWorkItemCount: 0, taskCount: 2 })
+      const other = await s.item('Dropped', [planId])
+      await updateWorkItemStatus(other, 'wont_do', s.actor)
+      expect((await listed()).unplannedWorkItemCount).toBe(0)
+    })
+
+    it('starts the item with its first task, and leaves resolving it to someone', async () => {
+      const s = await seed()
+      const itemId = await s.item('Item')
+      const [a, b] = await s.add({ workItemId: itemId }, 'A', 'B')
+      await updateTask(a, { priority: 'high' }, s.actor)
+      expect((await itemOf(s, itemId)).status).toBe('open')
+      await updateTaskStatus(a, 'in_progress', s.actor)
+      expect((await itemOf(s, itemId)).status).toBe('in_progress')
+      await updateTaskStatus(a, 'done', s.actor)
+      await updateTask(b, { status: 'done' }, s.actor)
+      expect(await itemOf(s, itemId)).toMatchObject({ status: 'in_progress', completedTaskCount: 2 })
+    })
+
+    it('does not reopen a closed item or change a mirrored one', async () => {
+      const s = await seed()
+      const closed = await s.item('Closed')
+      await updateWorkItemStatus(closed, 'resolved', s.actor)
+      const mirrored = await s.item('Mirrored')
+      await db.update(workItems).set({ source: 'github' }).where(eq(workItems.id, mirrored))
+      for (const itemId of [closed, mirrored]) {
+        const [step] = await s.add({ workItemId: itemId }, 'Step')
+        await updateTaskStatus(step, 'in_progress', s.actor)
+      }
+      expect((await itemOf(s, closed)).status).toBe('resolved')
+      expect((await itemOf(s, mirrored)).status).toBe('open')
     })
   })
 

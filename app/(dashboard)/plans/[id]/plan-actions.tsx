@@ -329,6 +329,7 @@ export function AddTaskDialog({ plan, teamMembers }: Props) {
   const [open, setOpen] = useState(false)
   const [priority, setPriority] = useState<string>('medium')
   const [assigneeId, setAssigneeId] = useState<string>('none')
+  const [workItemId, setWorkItemId] = useState<string>('none')
   const [error, setError] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
 
@@ -340,7 +341,7 @@ export function AddTaskDialog({ plan, teamMembers }: Props) {
     fd.set('assigneeId', assigneeId === 'none' ? '' : assigneeId)
     startTransition(async () => {
       try {
-        await createTaskAction(plan.id, fd)
+        await createTaskAction(workItemId === 'none' ? { codePlanId: plan.id } : { workItemId }, fd)
         setOpen(false)
         ;(e.target as HTMLFormElement).reset()
         setPriority('medium')
@@ -373,6 +374,18 @@ export function AddTaskDialog({ plan, teamMembers }: Props) {
             <Label>Description</Label>
             <RichTextField name="description" />
           </div>
+          {plan.workItemGroups.length > 0 && (
+            <div className="space-y-2">
+              <Label htmlFor="task-owner">Part of</Label>
+              <Select value={workItemId} onValueChange={setWorkItemId}>
+                <SelectTrigger id="task-owner"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">The plan itself</SelectItem>
+                  {plan.workItemGroups.map((i) => <SelectItem key={i.id} value={i.id}>{i.title}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="task-priority">Priority</Label>

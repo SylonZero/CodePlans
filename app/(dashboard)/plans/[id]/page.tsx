@@ -160,7 +160,7 @@ export default async function PlanDetailPage({ params, searchParams }: {
           <DeletePlanButton
             planId={plan.id}
             planTitle={plan.title}
-            taskCount={plan.taskCount}
+            taskCount={plan.tasks.filter((t) => t.codePlanId === plan.id).length}
             targetAssetCount={plan.planAssets.length}
             linkedWorkItemCount={linkedItems.length}
           />
@@ -182,6 +182,11 @@ export default async function PlanDetailPage({ params, searchParams }: {
                 {plan.completedTaskCount} of {plan.taskCount} tasks
               </span>
             </div>
+            {plan.unplannedWorkItemCount > 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {plan.unplannedWorkItemCount} open work item{plan.unplannedWorkItemCount === 1 ? ' has' : 's have'} no tasks yet
+              </p>
+            )}
             <Progress value={plan.progress} className="h-2 mt-4" />
           </CardContent>
         </Card>
@@ -281,6 +286,7 @@ export default async function PlanDetailPage({ params, searchParams }: {
               ? { reasons: taskStart.blockedByWorkflow ? taskStart.reasons.slice(1) : taskStart.reasons, byWorkflow: taskStart.blockedByWorkflow, needs }
               : null}
             tasks={plan.tasks}
+            workItems={plan.workItemGroups}
             planId={plan.id}
             planTitle={plan.title}
             members={teamMembers.map((m) => ({ id: m.userId, name: m.user.name }))}
@@ -370,6 +376,9 @@ export default async function PlanDetailPage({ params, searchParams }: {
                         {item.title}
                       </Link>
                       <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs text-muted-foreground">
+                          {item.taskCount > 0 ? `${item.completedTaskCount} of ${item.taskCount} tasks` : 'No tasks'}
+                        </span>
                         <Badge variant="secondary" className="text-xs capitalize">
                           {item.type.replace('_', ' ')}
                         </Badge>

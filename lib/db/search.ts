@@ -191,7 +191,7 @@ const RUNNERS: Record<SearchType, {
         .orderBy(titleRank(taskSpec, terms), desc(tasks.updatedAt)).limit(limit).offset(offset)
       return rows.map((r) => ({
         id: r.id, title: r.title, text: [r.description], status: r.status, key: r.key, productId: r.productId,
-        updatedAt: r.updatedAt, url: r.planId ? `/plans/${r.planId}?task=${r.id}` : `/work-items?item=${r.workItemId}`, context: r.planTitle ?? r.workItemTitle,
+        updatedAt: r.updatedAt, url: r.planId ? `/plans/${r.planId}?task=${r.id}` : `/work-items?item=${r.workItemId}&task=${r.id}`, context: r.planTitle ?? r.workItemTitle,
       }))
     },
     count: (terms, ids) => countOf(db.select({ n }).from(tasks)

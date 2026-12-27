@@ -1,39 +1,25 @@
 'use client'
 
-import { useCallback, useRef, useState, useTransition } from 'react'
+import { useCallback, useState, useTransition } from 'react'
+import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { createTaskAction, updateTaskStatusAction, updateTaskPriorityAction, updateTaskAssigneeAction, moveTaskToPlanAction } from '../../actions'
+import { updateTaskStatusAction, updateTaskPriorityAction, updateTaskAssigneeAction, moveTaskAction } from '../../actions'
 import { Checkbox } from '@/components/ui/checkbox'
 import { TaskPanel, type TaskRow } from './task-panel'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Circle, Play, CheckCircle2, Clock, List, LayoutGrid, ExternalLink } from 'lucide-react'
+import { ChevronDown, ChevronRight, Clock, List, LayoutGrid, ExternalLink, Plus } from 'lucide-react'
+import { QuickAddTask, taskStatusIcons, taskStatusLabels, taskStatusStyles, useTaskOrder } from '@/components/task-list'
+import { groupPlanTasks, type TaskGroup } from '@/lib/task-groups'
+import type { CodePlanDetail } from '@/lib/db/queries'
 import type { Task, TaskStatus } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { ActivationNotice, type ApprovalNeeds } from '@/components/activation-notice'
 
-const PAGE_SIZE = 25
-
-const statusLabels: Record<TaskStatus, string> = {
-  not_started: 'Not Started',
-  in_progress: 'In Progress',
-  done: 'Done',
-}
-const statusIcons: Record<TaskStatus, typeof Circle> = {
-  not_started: Circle,
-  in_progress: Play,
-  done: CheckCircle2,
-}
-const statusStyles: Record<TaskStatus, string> = {
-  not_started: 'text-muted-foreground',
-  in_progress: 'text-chart-1',
-  done: 'text-accent',
-}
 const priorityStyles = {
   low: 'bg-muted text-muted-foreground',
   medium: 'bg-chart-2/20 text-chart-2',
@@ -41,44 +27,22 @@ const priorityStyles = {
   critical: 'bg-destructive/20 text-destructive',
 }
 
-/** Plan tasks: list view by default (paginated), kanban behind a toggle. */
-function QuickAddRow({ planId }: { planId: string }) {
-  const inputRef = useRef<HTMLInputElement>(null)
-  const [isPending, startTransition] = useTransition()
-
-  function submit() {
-    const title = inputRef.current?.value.trim()
-    if (!title) return
-    const fd = new FormData()
-    fd.set('title', title)
-    if (inputRef.current) inputRef.current.value = ''
-    startTransition(() => createTaskAction(planId, fd))
-  }
-
-  return (
-    <div className="border-b border-border px-4 py-2">
-      <Input
-        ref={inputRef}
-        placeholder="Quick add: type a task title and press Enter"
-        disabled={isPending}
-        className="border-none shadow-none focus-visible:ring-0 px-0"
-        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit() } }}
-      />
-    </div>
-  )
-}
-
 type MemberOption = { id: string; name: string }
 type PlanOption = { id: string; title: string }
+type LinkedItem = CodePlanDetail['workItemGroups'][number]
 
 function PlanBulkBar({
   selected,
   members,
+  planId,
+  workItems,
   otherPlans,
   onClear,
 }: {
   selected: string[]
   members: MemberOption[]
+  planId: string
+  workItems: LinkedItem[]
   otherPlans: PlanOption[]
   onClear: () => void
 }) {
@@ -89,8 +53,12 @@ function PlanBulkBar({
       // The review workflow may block some tasks (e.g. starting work on an unapproved plan in a gated product).
       const errors = new Set<string>()
       for (const id of selected) {
-        const result = await fn(id)
-        if (result?.error) errors.add(result.error)
+        try {
+          const result = await fn(id)
+          if (result?.error) errors.add(result.error)
+        } catch (e) {
+          errors.add(e instanceof Error ? e.message : 'Could not change a task')
+        }
       }
       for (const error of errors) toast.error(error)
       onClear()
@@ -125,11 +93,26 @@ function PlanBulkBar({
           </SelectContent>
         </Select>
       )}
-      {otherPlans.length > 0 && (
-        <Select onValueChange={(v) => apply((id) => moveTaskToPlanAction(id, v))}>
-          <SelectTrigger disabled={isPending} className="h-7 w-[170px] text-xs"><SelectValue placeholder="Move to plan…" /></SelectTrigger>
+      {(workItems.length > 0 || otherPlans.length > 0) && (
+        <Select onValueChange={(v) => {
+          const [kind, target] = v.split(':')
+          apply((id) => moveTaskAction(id, kind === 'item' ? { workItemId: target } : { codePlanId: target }))
+        }}>
+          <SelectTrigger disabled={isPending} className="h-7 w-[170px] text-xs"><SelectValue placeholder="Move to…" /></SelectTrigger>
           <SelectContent>
-            {otherPlans.map((p) => <SelectItem key={p.id} value={p.id}>{p.title}</SelectItem>)}
+            <SelectItem value={`plan:${planId}`}>This plan itself</SelectItem>
+            {workItems.length > 0 && (
+              <SelectGroup>
+                <SelectLabel>Work items</SelectLabel>
+                {workItems.map((i) => <SelectItem key={i.id} value={`item:${i.id}`}>{i.title}</SelectItem>)}
+              </SelectGroup>
+            )}
+            {otherPlans.length > 0 && (
+              <SelectGroup>
+                <SelectLabel>Other plans</SelectLabel>
+                {otherPlans.map((p) => <SelectItem key={p.id} value={`plan:${p.id}`}>{p.title}</SelectItem>)}
+              </SelectGroup>
+            )}
           </SelectContent>
         </Select>
       )}
@@ -138,8 +121,146 @@ function PlanBulkBar({
   )
 }
 
+const checkboxClass = 'border-muted-foreground/60 bg-background data-[state=checked]:bg-primary data-[state=checked]:border-primary'
+const COLUMNS = 5
+
+/** One group of a plan's task list: the plan's own tasks, or one work item's. */
+function TaskGroupRows({ group, planId, grouped, selected, onSelect, onOpen }: {
+  group: TaskGroup<Task, LinkedItem>
+  planId: string
+  /** False when the plan has no work items, so its own tasks need no heading. */
+  grouped: boolean
+  selected: Set<string>
+  onSelect: (ids: string[], on: boolean) => void
+  onOpen: (id: string) => void
+}) {
+  const { item } = group
+  const [expanded, setExpanded] = useState(!group.closed)
+  const [adding, setAdding] = useState(false)
+  const { ordered, rowProps, handle } = useTaskOrder(group.tasks)
+  const ids = ordered.map((t) => t.id)
+
+  return (
+    <TableBody className="border-b border-border">
+      {grouped && (
+        <TableRow className="bg-muted/40 hover:bg-muted/40">
+          <TableCell>
+            {ids.length > 0 && (
+              <Checkbox
+                aria-label={`Select all tasks of ${item?.title ?? 'the plan itself'}`}
+                className={cn('ml-6', checkboxClass)}
+                checked={ids.every((id) => selected.has(id))}
+                onCheckedChange={(checked) => onSelect(ids, checked === true)}
+              />
+            )}
+          </TableCell>
+          <TableCell colSpan={COLUMNS - 1}>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+                className="flex items-center gap-1 text-left text-sm font-semibold whitespace-normal">
+                {expanded ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />}
+                {item?.title ?? 'Plan tasks'}
+              </button>
+              {item && (
+                <>
+                  <Badge variant="outline" className="text-xs capitalize">{item.type.replace('_', ' ')}</Badge>
+                  <Badge variant="outline" className="text-xs capitalize">{item.status === 'wont_do' ? "Won't do" : item.status.replace('_', ' ')}</Badge>
+                  <Link href={`/work-items?item=${item.id}`} className="text-xs text-muted-foreground hover:text-accent">View item</Link>
+                </>
+              )}
+              <span className="ml-auto text-xs text-muted-foreground">
+                {group.unplanned ? 'Not planned yet' : ids.length > 0 ? `${group.done} of ${ids.length} done` : 'No tasks'}
+              </span>
+              {!group.closed && (
+                <Button variant="ghost" size="sm" className="h-7" aria-label={`Add a task to ${item?.title ?? 'the plan itself'}`}
+                  onClick={() => { setExpanded(true); setAdding(true) }}>
+                  <Plus className="mr-1 h-3.5 w-3.5" />
+                  Add
+                </Button>
+              )}
+            </div>
+          </TableCell>
+        </TableRow>
+      )}
+      {expanded && ordered.map((task) => {
+        const StatusIcon = taskStatusIcons[task.status]
+        return (
+          <TableRow
+            key={task.id}
+            data-task-row
+            {...rowProps(task.id)}
+            data-state={selected.has(task.id) ? 'selected' : undefined}
+            className="cursor-pointer data-drop-target:bg-muted"
+            onClick={() => onOpen(task.id)}
+          >
+            <TableCell onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center gap-1">
+                {handle(task)}
+                <Checkbox
+                  aria-label={`Select ${task.title}`}
+                  className={checkboxClass}
+                  checked={selected.has(task.id)}
+                  onCheckedChange={(checked) => onSelect([task.id], checked === true)}
+                />
+              </div>
+            </TableCell>
+            <TableCell>
+              <div className={cn('flex items-center gap-1.5 whitespace-nowrap', taskStatusStyles[task.status])}>
+                <StatusIcon className="h-4 w-4" />
+                <span className="text-sm">{taskStatusLabels[task.status]}</span>
+              </div>
+            </TableCell>
+            <TableCell className="max-w-md">
+              <span className={cn('font-medium text-sm whitespace-normal break-words', task.status === 'done' && 'line-through text-muted-foreground')}>
+                {task.title}
+              </span>
+              {task.status === 'in_progress' && task.percentComplete != null && task.percentComplete > 0 && (
+                <span className="ml-1.5 text-xs text-muted-foreground">{task.percentComplete}%</span>
+              )}
+              {task.externalKey && (
+                <span className="ml-1.5 inline-flex items-center gap-0.5 text-xs text-muted-foreground">
+                  {task.externalKey}
+                  {task.externalUrl && (
+                    <a href={task.externalUrl} target="_blank" rel="noreferrer">
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </span>
+              )}
+            </TableCell>
+            <TableCell>
+              <Badge variant="secondary" className={cn('text-xs capitalize', priorityStyles[task.priority])}>
+                {task.priority}
+              </Badge>
+            </TableCell>
+            <TableCell>
+              {task.estimatedEffort || task.actualEffort ? (
+                <div className="flex items-center gap-1 text-sm text-muted-foreground">
+                  <Clock className="h-3 w-3" />
+                  {task.actualEffort ?? task.estimatedEffort}h
+                </div>
+              ) : '-'}
+            </TableCell>
+          </TableRow>
+        )
+      })}
+      {expanded && (adding || !grouped) && (
+        <TableRow className="hover:bg-transparent">
+          <TableCell />
+          <TableCell colSpan={COLUMNS - 1}>
+            <QuickAddTask key={String(adding)} owner={item ? { workItemId: item.id } : { codePlanId: planId }} autoFocus={adding}
+              placeholder="Add a task: type a title and press Enter" />
+          </TableCell>
+        </TableRow>
+      )}
+    </TableBody>
+  )
+}
+
+/** A plan's tasks, grouped by work item: list view by default, kanban behind a toggle. */
 export function PlanTasksSection({
   tasks,
+  workItems = [],
   planId,
   planTitle = '',
   members = [],
@@ -147,6 +268,8 @@ export function PlanTasksSection({
   startBlocked = null,
 }: {
   tasks: Task[]
+  /** Linked work items, in the order their tasks are listed. */
+  workItems?: LinkedItem[]
   planId: string
   planTitle?: string
   members?: MemberOption[]
@@ -178,10 +301,15 @@ export function PlanTasksSection({
     }
   })()
   const [view, setView] = useState<'list' | 'board'>('list')
-  const [page, setPage] = useState(0)
-
-  const start = page * PAGE_SIZE
-  const pageTasks = tasks.slice(start, start + PAGE_SIZE)
+  const groups = groupPlanTasks(tasks, workItems)
+  const onSelect = (ids: string[], on: boolean) => setSelected((prev) => {
+    const next = new Set(prev)
+    for (const id of ids) {
+      if (on) next.add(id)
+      else next.delete(id)
+    }
+    return next
+  })
 
   const tasksByStatus = {
     not_started: tasks.filter((t) => t.status === 'not_started'),
@@ -216,11 +344,12 @@ export function PlanTasksSection({
 
       {view === 'list' ? (
         <Card className="bg-card border-border">
-          <QuickAddRow planId={planId} />
           {selected.size > 0 && (
             <PlanBulkBar
               selected={[...selected]}
               members={members}
+              planId={planId}
+              workItems={workItems}
               otherPlans={otherPlans}
               onClear={() => setSelected(new Set())}
             />
@@ -228,18 +357,12 @@ export function PlanTasksSection({
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="w-10">
+                <TableHead className="w-16">
                   <Checkbox
-                    aria-label="Select all on page"
-                    className="border-muted-foreground/60 bg-background data-[state=checked]:bg-primary data-[state=checked]:border-primary"
-                    checked={pageTasks.length > 0 && pageTasks.every((t) => selected.has(t.id))}
-                    onCheckedChange={(checked) => {
-                      setSelected((prev) => {
-                        const next = new Set(prev)
-                        for (const t of pageTasks) checked ? next.add(t.id) : next.delete(t.id)
-                        return next
-                      })
-                    }}
+                    aria-label="Select all tasks"
+                    className={cn('ml-6', checkboxClass)}
+                    checked={tasks.length > 0 && tasks.every((t) => selected.has(t.id))}
+                    onCheckedChange={(checked) => onSelect(tasks.map((t) => t.id), checked === true)}
                   />
                 </TableHead>
                 <TableHead>Status</TableHead>
@@ -248,96 +371,23 @@ export function PlanTasksSection({
                 <TableHead>Effort</TableHead>
               </TableRow>
             </TableHeader>
-            <TableBody>
-              {pageTasks.map((task) => {
-                const StatusIcon = statusIcons[task.status]
-                return (
-                  <TableRow
-                    key={task.id}
-                    data-state={selected.has(task.id) ? 'selected' : undefined}
-                    className="cursor-pointer"
-                    onClick={() => setOpenTaskId(task.id)}
-                  >
-                    <TableCell onClick={(e) => e.stopPropagation()}>
-                      <Checkbox
-                        aria-label="Select task"
-                        className="border-muted-foreground/60 bg-background data-[state=checked]:bg-primary data-[state=checked]:border-primary"
-                        checked={selected.has(task.id)}
-                        onCheckedChange={(checked) => {
-                          setSelected((prev) => {
-                            const next = new Set(prev)
-                            checked ? next.add(task.id) : next.delete(task.id)
-                            return next
-                          })
-                        }}
-                      />
-                    </TableCell>
-                    <TableCell>
-                      <div className={cn('flex items-center gap-1.5 whitespace-nowrap', statusStyles[task.status])}>
-                        <StatusIcon className="h-4 w-4" />
-                        <span className="text-sm">{statusLabels[task.status]}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="max-w-md">
-                      <span className={cn('font-medium text-sm whitespace-normal break-words', task.status === 'done' && 'line-through text-muted-foreground')}>
-                        {task.title}
-                      </span>
-                      {task.status === 'in_progress' && task.percentComplete != null && task.percentComplete > 0 && (
-                        <span className="ml-1.5 text-xs text-muted-foreground">{task.percentComplete}%</span>
-                      )}
-                      {task.externalKey && (
-                        <span className="ml-1.5 inline-flex items-center gap-0.5 text-xs text-muted-foreground">
-                          {task.externalKey}
-                          {task.externalUrl && (
-                            <a href={task.externalUrl} target="_blank" rel="noreferrer">
-                              <ExternalLink className="h-3 w-3" />
-                            </a>
-                          )}
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="secondary" className={cn('text-xs capitalize', priorityStyles[task.priority])}>
-                        {task.priority}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      {task.estimatedEffort || task.actualEffort ? (
-                        <div className="flex items-center gap-1 text-sm text-muted-foreground">
-                          <Clock className="h-3 w-3" />
-                          {task.actualEffort ?? task.estimatedEffort}h
-                        </div>
-                      ) : '-'}
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
+            {groups.map((group) => (
+              <TaskGroupRows key={group.item?.id ?? 'plan'} group={group} planId={planId} grouped={workItems.length > 0}
+                selected={selected} onSelect={onSelect} onOpen={setOpenTaskId} />
+            ))}
           </Table>
-          {tasks.length === 0 && (
-            <div className="py-8 text-center text-sm text-muted-foreground">No tasks yet</div>
-          )}
-          {tasks.length > PAGE_SIZE && (
-            <div className="flex items-center justify-between border-t border-border px-4 py-3 text-sm text-muted-foreground">
-              <span>{start + 1}–{Math.min(start + PAGE_SIZE, tasks.length)} of {tasks.length}</span>
-              <div className="flex gap-1">
-                <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Previous</Button>
-                <Button variant="outline" size="sm" disabled={start + PAGE_SIZE >= tasks.length} onClick={() => setPage((p) => p + 1)}>Next</Button>
-              </div>
-            </div>
-          )}
         </Card>
       ) : (
         <div className="grid gap-6 lg:grid-cols-3">
           {(['not_started', 'in_progress', 'done'] as TaskStatus[]).map((status) => {
             const statusTasks = tasksByStatus[status]
-            const StatusIcon = statusIcons[status]
+            const StatusIcon = taskStatusIcons[status]
             const badgeStyles = { not_started: '', in_progress: 'bg-chart-1/20 text-chart-1', done: 'bg-accent/20 text-accent' }
             return (
               <div key={status}>
                 <div className="flex items-center gap-2 mb-4">
-                  <StatusIcon className={cn('h-4 w-4', statusStyles[status])} />
-                  <h3 className="font-medium">{statusLabels[status]}</h3>
+                  <StatusIcon className={cn('h-4 w-4', taskStatusStyles[status])} />
+                  <h3 className="font-medium">{taskStatusLabels[status]}</h3>
                   <Badge variant="secondary" className={cn('text-xs', badgeStyles[status])}>
                     {statusTasks.length}
                   </Badge>
@@ -366,7 +416,8 @@ export function PlanTasksSection({
                             </Badge>
                           )}
                         </div>
-                        <div className="flex items-center justify-end">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs text-muted-foreground">{task.workItemTitle}</span>
                           {(task.estimatedEffort || task.actualEffort) && (
                             <div className="flex items-center gap-1 text-xs text-muted-foreground">
                               <Clock className="h-3 w-3" />

@@ -1,6 +1,7 @@
 import { getAssetSpecs } from './specs'
 import type { DesignNotePattern } from '@/lib/review-metadata'
-import { countsTowardProgress, planTaskCounts, planTaskRows, planWorkItems, shownOnPlan, sortPlanTasks } from './plan-tasks'
+import { countsTowardProgress, itemTaskCounts, planTaskCounts, planTaskRows, planWorkItems, shownOnPlan, sortPlanTasks, unplannedWorkItemCount } from './plan-tasks'
+import { sortTasks } from '@/lib/task-order'
 import { specEvents } from './schema'
 import { db } from './index'
 import {
@@ -47,7 +48,7 @@ import type {
   AssetType,
 } from '@/lib/types'
 import { effectiveLayer } from '@/lib/types'
-import { planStaleReason } from '@/lib/work-item-buckets'
+import { OPEN_WORK_ITEM_STATUSES, planStaleReason } from '@/lib/work-item-buckets'
 
 // ---------------------------------------------------------------------------
 // Access control
@@ -397,6 +398,7 @@ export async function getCodePlans(userId: string, filters: PlanFilters = {}): P
       releaseName: releases.name,
       releaseStatus: releases.status,
       ...planTaskCounts,
+      unplannedWorkItemCount,
     })
     .from(codePlans)
     .innerJoin(products, eq(codePlans.productId, products.id))
@@ -454,7 +456,10 @@ export type CodePlanDetail = CodePlan & {
   productName: string
   productSlug: string
   ownerName: string | null
+  /** The plan's own tasks, then each linked work item's, in the order of `workItemGroups`. */
   tasks: Task[]
+  /** Linked work items in the order their tasks are listed, including those without tasks. */
+  workItemGroups: { id: string; title: string; type: WorkItemType; status: WorkItemStatus; source: ItemSource }[]
   assignees: { id: string; name: string }[]
   targetAssets: { id: string; name: string }[]
   planAssets: PlanAsset[]
@@ -536,6 +541,9 @@ export async function getCodePlan(id: string, userId: string): Promise<CodePlanD
     assigneeIds: resolvedAssignees.map((u) => u.id),
     taskCount,
     completedTaskCount,
+    unplannedWorkItemCount: linkedItems.filter((i) => (OPEN_WORK_ITEM_STATUSES as readonly string[]).includes(i.status)
+      && !planTasks.some((t) => t.workItemId === i.id)).length,
+    workItemGroups: linkedItems.map((i) => ({ ...i, source: i.source as ItemSource })),
     progress: taskCount > 0 ? Math.round((completedTaskCount / taskCount) * 100) : 0,
     createdAt: plan.createdAt.toISOString(),
     updatedAt: plan.updatedAt.toISOString(),
@@ -586,6 +594,8 @@ export async function getCodePlan(id: string, userId: string): Promise<CodePlanD
 
 type TaskFilters = {
   planId?: string
+  /** One work item's own tasks, in their order. */
+  workItemId?: string
   assigneeId?: string
   productId?: string
   status?: 'not_started' | 'in_progress' | 'done'
@@ -626,7 +636,8 @@ async function contextPlans(workItemIds: string[], planId?: string) {
 }
 
 export async function getTasks(userId: string, filters: TaskFilters = {}): Promise<TaskWithContext[]> {
-  const productFilter = await productAccessWhere(userId)
+  // One work item's tasks stay readable with it after its product is archived.
+  const productFilter = await productAccessWhere(userId, { includeArchived: !!filters.workItemId })
   const accessibleProducts = await db.select({ id: products.id }).from(products).where(productFilter)
   const ids = accessibleProducts.map((p) => p.id)
   if (ids.length === 0) return []
@@ -636,6 +647,7 @@ export async function getTasks(userId: string, filters: TaskFilters = {}): Promi
   ]
   if (filters.status) conditions.push(eq(tasks.status, filters.status))
   if (filters.planId) conditions.push(shownOnPlan(filters.planId))
+  if (filters.workItemId) conditions.push(eq(tasks.workItemId, filters.workItemId))
   if (filters.assigneeId) conditions.push(eq(tasks.assigneeId, filters.assigneeId))
 
   const rows = await db
@@ -644,6 +656,7 @@ export async function getTasks(userId: string, filters: TaskFilters = {}): Promi
       codePlanId: tasks.codePlanId,
       workItemId: tasks.workItemId,
       workItemTitle: workItems.title,
+      position: tasks.position,
       assetId: tasks.assetId,
       title: tasks.title,
       description: tasks.description,
@@ -683,7 +696,7 @@ export async function getTasks(userId: string, filters: TaskFilters = {}): Promi
     ? { id: r.codePlanId, title: r.planTitle, status: r.planStatus }
     : itemPlans.get(r.workItemId!) ?? { id: null, title: null, status: null }
 
-  return rows.map((r) => ({
+  return (filters.workItemId ? sortTasks(rows) : rows).map((r) => ({
     id: r.id,
     codePlanId: r.codePlanId,
     workItemId: r.workItemId,
@@ -740,9 +753,14 @@ export type WorkItemWithContext = WorkItem & {
   assetName: string | null
   ownerName: string | null
   linkedPlans: { id: string; title: string; status: CodePlanStatus }[]
+  /** The item's own tasks. */
+  taskCount: number
+  completedTaskCount: number
 }
 
 type WorkItemRow = {
+  taskCount: number
+  completedTaskCount: number
   id: string
   productId: string
   assetId: string | null
@@ -824,6 +842,8 @@ function mapWorkItemRow(
     productSlug: r.productSlug,
     assetName: r.assetName,
     linkedPlans,
+    taskCount: r.taskCount,
+    completedTaskCount: r.completedTaskCount,
   }
 }
 
@@ -916,6 +936,7 @@ export async function getWorkItem(id: string, userId: string): Promise<WorkItemW
 
 function workItemColumns() {
   return {
+    ...itemTaskCounts,
     id: workItems.id,
     productId: workItems.productId,
     assetId: workItems.assetId,

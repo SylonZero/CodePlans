@@ -5,9 +5,9 @@ import type { OpenLinkedWorkItem } from '@/lib/db/close-out'
 
 const STATUS_LABELS: Record<string, string> = { open: 'Open', planned: 'Planned', in_progress: 'In progress' }
 
-/** Ticked to start with: items nothing else is still working on. */
+/** Ticked to start with: items with no tasks left that nothing else is still working on. */
 export function defaultCloseOutSelection(items: OpenLinkedWorkItem[]) {
-  return items.filter((i) => !i.mirrored && i.otherOpenPlans.length === 0).map((i) => i.id)
+  return items.filter((i) => !i.mirrored && i.otherOpenPlans.length === 0 && i.unfinishedTaskCount === 0).map((i) => i.id)
 }
 
 /**
@@ -50,11 +50,12 @@ export function CloseOutWorkItems({
       </div>
       <ul className="max-h-64 divide-y divide-border overflow-y-auto rounded-md border border-border">
         {items.map((item) => {
-          const note = item.mirrored
-            ? 'Mirrored from a tracker; close it there'
-            : item.otherOpenPlans.length > 0
-              ? `Also on ${item.otherOpenPlans.map((p) => p.title).join(', ')}`
-              : null
+          const notes = item.mirrored
+            ? ['Mirrored from a tracker; close it there']
+            : [
+                item.unfinishedTaskCount > 0 && `${item.unfinishedTaskCount} task${item.unfinishedTaskCount === 1 ? '' : 's'} not done`,
+                item.otherOpenPlans.length > 0 && `Also on ${item.otherOpenPlans.map((p) => p.title).join(', ')}`,
+              ].filter(Boolean)
           return (
             <li key={item.id}>
               <label className="flex items-start gap-3 px-3 py-2 text-sm">
@@ -67,8 +68,7 @@ export function CloseOutWorkItems({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">{item.title}</span>
                   <span className="block text-xs text-muted-foreground">
-                    {STATUS_LABELS[item.status] ?? item.status}
-                    {note ? ` · ${note}` : ''}
+                    {[STATUS_LABELS[item.status] ?? item.status, ...notes].join(' · ')}
                   </span>
                 </span>
               </label>

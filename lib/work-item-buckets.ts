@@ -38,11 +38,13 @@ export function planStaleReason(plan: {
   status: CodePlanStatus
   taskCount: number
   completedTaskCount: number
+  /** Open linked work items without any tasks: work the plan's own count can't see. */
+  unplannedWorkItemCount?: number
   releaseStatus?: string | null
 }): PlanStaleReason | null {
   if (plan.status !== 'draft' && plan.status !== 'active') return null
   if (plan.releaseStatus === 'shipped') return 'release_shipped'
-  if (plan.status === 'active' && plan.taskCount > 0 && plan.completedTaskCount === plan.taskCount) return 'all_tasks_done'
+  if (plan.status === 'active' && plan.taskCount > 0 && plan.completedTaskCount === plan.taskCount && !plan.unplannedWorkItemCount) return 'all_tasks_done'
   return null
 }
 

@@ -55,6 +55,24 @@ export const planTaskCounts = {
   )`,
 }
 
+/** Select-list columns for a query on `work_items`: how far its own tasks are. */
+export const itemTaskCounts = {
+  taskCount: sql<number>`(
+    select CAST(count(*) AS INTEGER) from tasks where tasks.work_item_id = work_items.id
+  )`,
+  completedTaskCount: sql<number>`(
+    select CAST(count(*) AS INTEGER) from tasks where tasks.work_item_id = work_items.id and tasks.status = 'done'
+  )`,
+}
+
+/** Select-list column for a query on `code_plans`: open linked work items nobody has broken into tasks. */
+export const unplannedWorkItemCount = sql<number>`(
+  select CAST(count(*) AS INTEGER) from work_item_code_plans item_link
+  inner join work_items linked_item on linked_item.id = item_link.work_item_id
+  where item_link.code_plan_id = code_plans.id and linked_item.status in ('open', 'planned', 'in_progress')
+    and not exists (select 1 from tasks where tasks.work_item_id = linked_item.id)
+)`
+
 /** Progress per plan, over the tasks it shows. */
 export async function planProgress(planIds: string[]): Promise<Map<string, { taskCount: number; completedTaskCount: number }>> {
   if (!planIds.length) return new Map()
