@@ -70,3 +70,7 @@ On approval, for each document:
    take no relationship type. Never write `specUrl`; it is deprecated.
 
 Finish with a summary of what was created, updated and skipped, with links.
+
+If a call is refused because the key is author-only (it can't activate plans
+or supersede specs), do the rest, then list the steps left for the user to do
+in the app.

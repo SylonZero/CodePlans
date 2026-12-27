@@ -1,6 +1,5 @@
 {
   "name": "codeplans",
-  "version": "1.0.0",
   "description": "Connect Claude Code to CodePlans and work with its planning record: model a repo, load context before a change, log work, manage specs, close plans and ship releases.",
   "author": { "name": "The team at MindStaq" },
   "homepage": "https://github.com/SylonZero/CodePlans/blob/master/docs/guides/agent-skills.md",

@@ -18,17 +18,24 @@ a key from **Settings → API Keys**.
    - `get_asset_history`: releases, delivered plans, design notes, debt
      movement, and spec arrivals and revisions.
    - `get_asset_record`: what the asset does today (capabilities with their
-     delivery lineage), open known issues, and active specs.
+     delivery lineage), open known issues, pattern decisions, and active
+     specs. A spec whose `currentVersion` is ahead of its
+     `deliveredThroughVersion` describes something not built yet.
    - `get_tech_debt_register` for the product: what's known to be rotten.
-3. **Check for work in flight**: `list_code_plans` for the product. If an
-   active plan already covers this change, use it rather than starting a
-   parallel effort, and read it with `get_code_plan`.
-4. **Read the specs** that govern the change with `get_spec`.
+3. **Check for work in flight**: `list_code_plans` for the product, and
+   `list_work_items` with `status: in_progress`. If an active plan or an item
+   already covers this change, use it rather than starting a parallel effort,
+   and read it with `get_code_plan` or `get_work_item` to see which tasks are
+   done.
+4. **Read the specs** that govern the change with `get_spec`. For a long one,
+   `get_spec_outline` lists the sections and `get_spec_section` reads the
+   ones that matter.
 
 Summarise for the user before you start: who owns it and who depends on it,
 the decisions recorded in design notes that constrain the change, the specs
 that apply, debt and open issues you'll touch, and any overlapping plan. Keep
 it short, and quote the design notes that matter.
 
-Don't write anything. Recording the work afterwards is `/codeplans-log`'s
-job.
+Don't write anything. To plan the change and track it while you code, continue
+with `/codeplans-work`; to record work that is already done, use
+`/codeplans-log`.

@@ -23,14 +23,19 @@ tools aren't available, stop and tell the user to connect CodePlans first (see
      high churn
    - missing coordination-risk edges, and `repoPath` corrections for moved
      folders
-   - assets whose folders no longer exist: FLAG these for manual review in the
-     UI. Never attempt deletion.
+   - assets whose folders no longer exist: propose archiving them. First check
+     that the code is really gone and not just moved.
+   - assets in the wrong product: propose moving them.
    On a first run against an empty or absent product, the delta is everything.
 4. Propose the delta to the user and WAIT for approval. Apply their
    corrections.
 5. On approval: `create_product` if needed, then `create_asset`,
    `update_asset` and `add_asset_dependency` as approved. `create_asset` is
    idempotent by (product, name), so a re-run cannot create duplicates.
+   Archive with `archive_asset` and a `reason`, only for the assets the user
+   named; it hides the asset, keeps its history and can be undone with
+   `restore_asset`. `move_asset` is refused while a draft or active plan
+   targets the asset.
 6. Verify with `get_product` and show the resulting asset list and dependency
    count.
 
@@ -39,8 +44,9 @@ Structural change (new packages, moved folders) belongs here. Engineering work
 
 ## Connecting
 
-Create an API key in CodePlans under **Settings → API Keys** (read/write
-scope to make changes), then:
+Create an API key in CodePlans under **Settings → API Keys**, then connect. A
+read/write key can do everything here; an author key can create and edit
+assets, but not create products or archive or move assets.
 
 ```sh
 claude mcp add --transport http codeplans https://<your-codeplans>/api/mcp/mcp \

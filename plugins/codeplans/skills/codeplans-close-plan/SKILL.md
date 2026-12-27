@@ -10,13 +10,16 @@ available, stop and tell the user to connect CodePlans first: create a key
 under **Settings → API Keys** and run
 `claude mcp add --transport http codeplans https://<your-codeplans>/api/mcp/mcp --header "Authorization: Bearer cpk_…"`.
 
-1. **Find the plan**: the one discussed, or `list_code_plans` with status
-   `active`. Read it with `get_code_plan`.
+1. **Find the plan**: the one discussed, or `list_code_plans` for the product.
+   Rows with `stale` set look finished but were never closed
+   (`all_tasks_done`, or `release_shipped`); offer those first. Read the plan
+   with `get_code_plan`.
 2. **Check it's really done.** Every target asset should have a merged PR
    (`update_plan_asset` with `prStatus: merged` where you can confirm it) and
    every task should be `done` or deliberately dropped. Report anything open
    and ask how to proceed. Unfinished pieces can become work items
-   (`create_work_item`) rather than blocking completion.
+   (`create_work_item`) rather than blocking completion. A linked item with
+   no tasks was never planned; ask whether it was really delivered.
 3. **Decide which linked work items this plan delivered.** `get_code_plan`
    lists them in `linkedWorkItems`. The ones still `open`, `planned` or
    `in_progress` keep counting as open after the plan completes unless you
@@ -44,3 +47,7 @@ under **Settings → API Keys** and run
    record.
 7. Show the user the closed plan and the notes recorded. If the plan belongs
    in a release, suggest `/codeplans-release`.
+
+Completing a plan and graduating items need a read/write key. With an
+author-only key, do the checks and the design notes, then tell the user to
+complete the plan in the app.

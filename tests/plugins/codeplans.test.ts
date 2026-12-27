@@ -27,13 +27,20 @@ function frontmatter(text: string): Record<string, string> {
   }))
 }
 
-// Backticked snake_case words that start like a tool name; leaves enum values such as `tech_debt` alone.
-const TOOL_LIKE = /`((?:get|list|create|update|delete|link|unlink|add|remove|record|graduate|attach|detach|set|ship|activate|complete|supersede|mark|import|triage|archive|restore|move|assign|resolve|request)_[a-z_]+|search)[`(]/g
+// Backticked snake_case words that start with a verb some registered tool starts with, so a
+// misspelled tool is caught while enum values such as `tech_debt` are left alone.
+const verbs = [...new Set([...registeredTools].filter((t) => t.includes('_')).map((t) => t.split('_')[0]))]
+const TOOL_LIKE = new RegExp(`\`((?:${verbs.join('|')})_[a-z_]+|search)[\`(]`, 'g')
 
 describe('codeplans plugin', () => {
   it('finds the MCP tools in the route', () => {
     expect(registeredTools.size).toBeGreaterThan(50)
     expect(registeredTools).toContain('get_my_work')
+  })
+
+  it('recognises every registered tool in a skill', () => {
+    const text = [...registeredTools].map((t) => `\`${t}\``).join(' ')
+    expect([...text.matchAll(TOOL_LIKE)].map((m) => m[1])).toEqual([...registeredTools])
   })
 
   it('has valid manifests that agree with each other', () => {
@@ -42,6 +49,9 @@ describe('codeplans plugin', () => {
     const entry = marketplace.plugins.find((p: { name: string }) => p.name === plugin.name)
     expect(entry).toBeDefined()
     expect(path.resolve(root, entry.source)).toBe(pluginDir)
+    // Claude Code keeps the cached copy until a pinned version changes, so a
+    // pin would hold back every skill edit. Without one, commits are the version.
+    expect(plugin.version ?? entry.version).toBeUndefined()
     expect(plugin.mcpServers.codeplans.url).toBe('${user_config.api_url}/api/mcp/mcp')
     expect(plugin.userConfig.api_key.sensitive).toBe(true)
   })
@@ -52,6 +62,10 @@ describe('codeplans plugin', () => {
     expect(meta.name).toBe(name)
     expect(name).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/)
     expect(meta.description.length).toBeLessThanOrEqual(1024)
+  })
+
+  it.each(skills)('$name is listed in the agent skills guide', ({ name }) => {
+    expect(readFileSync(path.join(root, 'docs/guides/agent-skills.md'), 'utf8')).toContain(`| \`/${name}\` |`)
   })
 
   it.each(skills)('$name only names registered MCP tools', ({ text }) => {

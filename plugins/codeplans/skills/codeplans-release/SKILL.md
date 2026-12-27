@@ -35,3 +35,6 @@ under **Settings → API Keys** and run
    plans that are still draft or active. Run `complete_plan` on each plan the
    release delivered (or `/codeplans-close-plan` for design notes and
    graduation), so no plan stays active behind a shipped release.
+
+Every step that changes a release needs a read/write key. With an author-only
+key, read the release and its plans, and tell the user what to do in the app.

@@ -7,7 +7,7 @@ work onto CodePlans concepts:
 
 | Session artifact | CodePlans record |
 |---|---|
-| The overall change / goal | Code plan (summary description, spec URL, target assets) |
+| The overall change / goal | Code plan (summary description, linked specs, target assets) |
 | Branch + PR/MR | `update_plan_asset` — branch, PR URL, status per asset |
 | Features, bugs or debt the work delivers | Work items, linked to the plan |
 | Steps that built them | Tasks on each work item, in order, marked done (assigned by email). At least one per item |
@@ -29,7 +29,10 @@ Notes:
 - **Idempotent by design**: it looks for an existing plan before creating, so
   running it across multiple sessions of the same effort keeps enriching one
   plan rather than spawning duplicates.
-- **`complete_plan` asks first** because completion triggers write-back
-  comments on any mirrored tracker issues linked to the plan.
+- **It doesn't complete the plan.** When everything has shipped, it offers
+  `/codeplans-close-plan`, which asks first: completion posts comments on any
+  mirrored tracker issues linked to the plan.
+- **Planning first?** `/codeplans-work` plans the work item and tracks it while
+  you code; use this skill for work that wasn't tracked as it happened.
 - Pair it with a GitHub/GitLab connection and the PR statuses you log here
   keep themselves current on every sync.
