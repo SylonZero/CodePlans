@@ -242,7 +242,8 @@ How sync keeps provenance straight:
 - Mirrored work items (`source ≠ native`): mirrored fields (title/description/status/tags) are rejected by the mutation layer — only native annotations (asset, area, severity) are locally editable.
 
 **Mutation ownership checks:**
-- `updateProduct` / `deleteProduct`: requires `creatorId = userId`
+- `updateProduct`: requires the product's creator or an org owner/admin (`canEditProduct`)
+- `deleteProduct`: requires `creatorId = userId`
 - `deleteCodePlan`: requires `creatorId = userId`
 - `updateAsset` / `deleteAsset` / `updateCodePlan` / `updateTask` / `createTask`: **no ownership check** — any authenticated user can mutate
 
@@ -285,7 +286,7 @@ How sync keeps provenance straight:
 | Function | Auth check | Notes |
 |---|---|---|
 | `createProduct(data, userId)` | none | Returns full product row |
-| `updateProduct(id, data, userId)` | creatorId = userId | Returns null if not found/unauthorized |
+| `updateProduct(id, data, userId)` | creator or org owner/admin | Returns null if not found/unauthorized |
 | `deleteProduct(id, userId)` | creatorId = userId | Returns `{ id }` or null |
 | `createAsset(data)` | none | Default health=healthy, status=active |
 | `updateAsset(id, data)` | none | Bumps `updatedAt` |

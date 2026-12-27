@@ -29,7 +29,7 @@ type ProductSummary = {
   specCount?: number
 }
 
-export function ProductCardMenu({ product }: { product: ProductSummary }) {
+export function ProductCardMenu({ product, canEdit }: { product: ProductSummary; canEdit: boolean }) {
   const [editOpen, setEditOpen] = useState(false)
   const [assetOpen, setAssetOpen] = useState(false)
   const archived = !!product.archivedAt
@@ -48,9 +48,11 @@ export function ProductCardMenu({ product }: { product: ProductSummary }) {
           </DropdownMenuItem>
           {!archived && (
             <>
-              <DropdownMenuItem className="cursor-pointer" onSelect={() => setEditOpen(true)}>
-                Edit Product
-              </DropdownMenuItem>
+              {canEdit && (
+                <DropdownMenuItem className="cursor-pointer" onSelect={() => setEditOpen(true)}>
+                  Edit Product
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem className="cursor-pointer" onSelect={() => setAssetOpen(true)}>
                 Add Asset
               </DropdownMenuItem>

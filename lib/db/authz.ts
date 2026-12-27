@@ -162,6 +162,18 @@ export async function canWriteProduct(userId: string, productId: string): Promis
   return role === 'editor' || role === 'admin'
 }
 
+/**
+ * Changing the product record itself (name, description, tags): org owners and
+ * admins, or the creator while they can still write to it. Stricter than
+ * canWriteProduct, which covers the work inside a product.
+ */
+export async function canEditProduct(userId: string, productId: string): Promise<boolean> {
+  const role = await getProductRole(userId, productId)
+  if (role !== 'editor') return role === 'admin'
+  const product = await db.query.products.findFirst({ where: eq(products.id, productId) })
+  return product?.creatorId === userId
+}
+
 export type WriteTarget =
   | { productId: string }
   | { assetId: string }

@@ -1,8 +1,10 @@
 import Link from 'next/link'
 import { authAdapter } from '@/lib/auth'
+import { canEditProduct } from '@/lib/db/authz'
 import { getProducts } from '@/lib/db/queries'
 import type { Product } from '@/lib/types'
 import { getProductScope } from '@/lib/product-scope'
+import { plainText } from '@/lib/wiki/model'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -19,6 +21,7 @@ export default async function ProductsPage() {
   const allProducts = await getProducts(user.id, scope ?? undefined, { includeArchived: true })
   const products = allProducts.filter((p) => !p.archivedAt)
   const archivedProducts = allProducts.filter((p) => p.archivedAt)
+  const editable = await Promise.all(products.map((p) => canEditProduct(user.id, p.id)))
 
   return (
     <div className="space-y-8">
@@ -38,8 +41,8 @@ export default async function ProductsPage() {
       </div>
 
       <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
-        {products.map((product) => (
-          <ProductCard key={product.id} product={product} />
+        {products.map((product, i) => (
+          <ProductCard key={product.id} product={product} canEdit={editable[i]} />
         ))}
 
         <AddProductCard />
@@ -54,7 +57,7 @@ export default async function ProductsPage() {
           </div>
           <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3 opacity-70">
             {archivedProducts.map((product) => (
-              <ProductCard key={product.id} product={product} />
+              <ProductCard key={product.id} product={product} canEdit={false} />
             ))}
           </div>
         </div>
@@ -63,7 +66,7 @@ export default async function ProductsPage() {
   )
 }
 
-function ProductCard({ product }: { product: Product }) {
+function ProductCard({ product, canEdit }: { product: Product; canEdit: boolean }) {
   return (
     <Card className="group bg-card border-border hover:border-muted-foreground/30 transition-colors">
       <CardHeader className="flex flex-row items-start justify-between">
@@ -80,10 +83,11 @@ function ProductCard({ product }: { product: Product }) {
               </CardTitle>
               {product.archivedAt && <Badge variant="secondary" className="text-xs">Archived</Badge>}
             </div>
-            <p className="text-sm text-muted-foreground line-clamp-1">{product.description}</p>
+            <p className="text-sm text-muted-foreground line-clamp-1">{plainText(product.description)}</p>
           </div>
         </div>
         <ProductCardMenu
+          canEdit={canEdit}
           product={{
             id: product.id,
             slug: product.slug,

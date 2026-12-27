@@ -164,10 +164,20 @@ export async function updateProductAction(id: string, formData: FormData) {
   const tags = parseTags(formData.get('tags') as string)
   const slug = formData.get('slug') as string
 
-  await updateProduct(id, { name, description, tags }, authUser.id)
+  const updated = await updateProduct(id, { name, description, tags }, authUser.id)
+  if (!updated) return { error: 'Only the product\'s creator, or an org owner/admin, can edit it.' }
 
   revalidatePath('/products')
   redirect(`/products/${slug}`)
+}
+
+/** Save just the description, from the product page's Description tab. */
+export async function updateProductDescriptionAction(id: string, slug: string, description: string) {
+  const authUser = await requireWriter({ productId: id })
+  const updated = await updateProduct(id, { description }, authUser.id)
+  if (!updated) return { error: 'Only the product\'s creator, or an org owner/admin, can edit it.' }
+  revalidatePath('/products')
+  revalidatePath(`/products/${slug}`)
 }
 
 export async function archiveProductAction(id: string, slug: string) {

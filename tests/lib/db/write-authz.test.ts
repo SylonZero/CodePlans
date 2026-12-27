@@ -5,6 +5,7 @@ import { users, organizationMembers, products } from '@/lib/db/schema'
 import {
   getProductRole,
   canWriteProduct,
+  canEditProduct,
   assertCanWrite,
   productIdFor,
   isOrgAdmin,
@@ -91,6 +92,34 @@ describe('assertCanWrite', () => {
 
   it('fails when any one of several targets is not writable', async () => {
     await expect(assertCanWrite(F.carol, { productId: F.productCarol }, { assetId: F.assetApi })).rejects.toThrow(NOT_ACCESSIBLE_MESSAGE)
+  })
+})
+
+describe('canEditProduct', () => {
+  const setRole = (userId: string, role: 'owner' | 'admin' | 'editor' | 'viewer') =>
+    (db as any).update(organizationMembers).set({ role }).where(eq(organizationMembers.userId, userId))
+
+  it('allows org owners and admins who did not create the product', async () => {
+    await (db as any).update(products).set({ creatorId: F.bob }).where(eq(products.id, F.productShared))
+    expect(await canEditProduct(F.alice, F.productShared)).toBe(true) // owner
+    await setRole(F.alice, 'admin')
+    expect(await canEditProduct(F.alice, F.productShared)).toBe(true)
+  })
+
+  it('allows an editor only when they created the product', async () => {
+    expect(await canEditProduct(F.bob, F.productShared)).toBe(false)
+    await (db as any).update(products).set({ creatorId: F.bob }).where(eq(products.id, F.productShared))
+    expect(await canEditProduct(F.bob, F.productShared)).toBe(true)
+  })
+
+  it('refuses viewers (even the creator), outsiders, and archived products', async () => {
+    expect(await canEditProduct(DAVE, F.productShared)).toBe(false)
+    expect(await canEditProduct(F.carol, F.productShared)).toBe(false)
+    expect(await canEditProduct(F.alice, F.productCarol)).toBe(false) // org admin, but not of this product's org
+    await (db as any).update(products).set({ creatorId: DAVE }).where(eq(products.id, F.productShared))
+    expect(await canEditProduct(DAVE, F.productShared)).toBe(false)
+    await (db as any).update(products).set({ archivedAt: new Date() }).where(eq(products.id, F.productShared))
+    expect(await canEditProduct(F.alice, F.productShared)).toBe(false)
   })
 })
 
