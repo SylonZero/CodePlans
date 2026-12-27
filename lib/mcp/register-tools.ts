@@ -680,12 +680,12 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'update_product',
-      'Update a product you created (name, description, tags).',
+      'Update a product (name, description, tags). Only the product\'s creator, or an org owner/admin, may update it.',
       { id: z.string(), name: z.string().optional(), description: z.string().optional(), tags: z.array(z.string()).optional() },
       async ({ id, ...data }, extra) => {
         await requireWriteTo(extra, { productId: id })
         const row = await updateProduct(id, data, uid(extra))
-        return json(row ?? { error: 'Not found, or only the product creator can update it' })
+        return json(row ?? { error: 'Not found, or only the product\'s creator or an org owner/admin can update it' })
       },
     )
 

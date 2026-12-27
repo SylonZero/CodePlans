@@ -4,7 +4,7 @@ import { requireSpec, reviseSpec, specAssetAnchors, refreshSpecAssetLinks, audit
 import { logAudit } from './audit'
 import { bumpPlanRevision, decisionIsCurrent, lastApprovedVersion, onSubjectRevised, subjectVersion } from './review-state'
 import { assertActivationAllowed } from './workflow'
-import { ForbiddenError, productIdFor } from './authz'
+import { ForbiddenError, canEditProduct, productIdFor } from './authz'
 import { externalRefColumns, IntakeError, type ExternalRef } from './intake'
 import { assertIntegrationScopeCanChange, integrationScopeChanged, IntegrationScopeChangeError, jiraSyncSnapshot, type IntegrationRow } from './integration-scope'
 import type { IntegrationConfig } from '@/lib/integrations/types'
@@ -63,11 +63,13 @@ export async function createProduct(data: CreateProductData, userId: string) {
 
 type UpdateProductData = Partial<Pick<CreateProductData, 'name' | 'description' | 'tags'>>
 
+/** Returns null when the product is missing or the user may not edit it (see canEditProduct). */
 export async function updateProduct(id: string, data: UpdateProductData, userId: string) {
+  if (!(await canEditProduct(userId, id))) return null
   const [product] = await db
     .update(products)
     .set({ ...data, ...editedBy({ id: userId }), updatedAt: new Date() })
-    .where(and(eq(products.id, id), eq(products.creatorId, userId)))
+    .where(eq(products.id, id))
     .returning()
   if (product) await logAudit({ entityType: 'product', entityId: product.id, event: 'updated', actor: { id: userId }, payload: { name: product.name } })
   return product ?? null

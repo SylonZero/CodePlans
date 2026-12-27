@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Plus } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { DescriptionTab } from './description-tab'
 import { AssetsSection, AssetCreatePanel } from './assets-section'
 import { ProductEditPanel } from './product-edit-panel'
 import { MuteButton } from '@/components/mute-button'
@@ -22,6 +23,7 @@ import { PeopleSection } from './people-section'
 import { WorkflowCard } from './workflow-card'
 import { getWorkflowLevel, getOrgWorkflowDefault, availableWorkflowLevels, getAgentDecisions, getOrgAgentDecisionsDefault } from '@/lib/db/workflow'
 import { getProductPeople, canManageResponsibilities } from '@/lib/db/responsibilities'
+import { canEditProduct } from '@/lib/db/authz'
 import { getProductAccessSettings, canManageProductAccess } from '@/lib/db/product-access'
 import { ProductAccessSection } from './product-access-section'
 
@@ -47,7 +49,7 @@ export default async function ProductDetailPage({ params }: { params: Promise<{ 
   const memberList = productOrgId
     ? teamMembers.map((m) => ({ id: m.userId, name: m.user.name }))
     : creator ? [{ id: creator.id, name: creator.name }] : []
-  const [people, canManagePeople, workflow, orgDefault, accessSettings, canManageAccess, agentDecisions, orgAgentDecisions] = await Promise.all([
+  const [people, canManagePeople, workflow, orgDefault, accessSettings, canManageAccess, agentDecisions, orgAgentDecisions, canEdit] = await Promise.all([
     getProductPeople(product.id, user.id),
     canManageResponsibilities(user.id, product.id),
     getWorkflowLevel(product.id),
@@ -56,6 +58,7 @@ export default async function ProductDetailPage({ params }: { params: Promise<{ 
     canManageProductAccess(user.id, product.id),
     getAgentDecisions(product.id),
     getOrgAgentDecisionsDefault(productOrgId),
+    canEditProduct(user.id, product.id),
   ])
 
   return (
@@ -72,21 +75,22 @@ export default async function ProductDetailPage({ params }: { params: Promise<{ 
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-2xl font-bold tracking-tight">{product.name}</h1>
-            <p className="text-muted-foreground">{product.description}</p>
           </div>
           <div className="flex gap-2">
             {user && <MuteButton subjectType="product" subjectId={product.id} muted={await isMuted(user.id, 'product', product.id)} />}
           {!product.archivedAt && (
             <>
-              <ProductEditPanel
-                product={{
-                  id: product.id,
-                  slug: product.slug,
-                  name: product.name,
-                  description: product.description,
-                  tags: product.tags,
-                }}
-              />
+              {canEdit && (
+                <ProductEditPanel
+                  product={{
+                    id: product.id,
+                    slug: product.slug,
+                    name: product.name,
+                    description: product.description,
+                    tags: product.tags,
+                  }}
+                />
+              )}
               <AssetCreatePanel productId={product.id} productSlug={slug} />
             </>
           )}
@@ -103,10 +107,18 @@ export default async function ProductDetailPage({ params }: { params: Promise<{ 
       <Tabs defaultValue="assets" className="space-y-6">
         <TabsList className="bg-muted">
           <TabsTrigger value="assets">Assets ({product.assets.length})</TabsTrigger>
+          <TabsTrigger value="description">Description</TabsTrigger>
           <TabsTrigger value="plans">Code Plans ({productPlans.length})</TabsTrigger>
           <TabsTrigger value="dependencies">Dependencies ({dependencyEdges.length})</TabsTrigger>
           <TabsTrigger value="people">People &amp; reviews</TabsTrigger>
         </TabsList>
+
+        <DescriptionTab
+          productId={product.id}
+          productSlug={slug}
+          description={product.description}
+          canEdit={canEdit}
+        />
 
         <TabsContent value="assets" className="space-y-6">
           <AssetsSection assets={product.assets} productId={product.id} productSlug={slug} members={memberList} canManageOwners={canManagePeople && !product.archivedAt} />

@@ -4,7 +4,7 @@ import { useState, useTransition } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
+import { RichTextField } from '@/components/rich-text-field'
 import {
   Sheet,
   SheetContent,
@@ -44,7 +44,11 @@ export function ProductEditPanel({ product, open: controlledOpen, onOpenChange }
     const fd = new FormData(e.currentTarget)
     startTransition(async () => {
       try {
-        await updateProductAction(product.id, fd)
+        const result = await updateProductAction(product.id, fd)
+        if (result?.error) {
+          setError(result.error)
+          return
+        }
         setOpen(false)
       } catch (err: unknown) {
         if (err instanceof Error && !err.message.includes('NEXT_REDIRECT')) {
@@ -79,8 +83,8 @@ export function ProductEditPanel({ product, open: controlledOpen, onOpenChange }
           <input type="hidden" name="slug" value={product.slug} />
 
           <div className="space-y-2">
-            <Label htmlFor="pe-description">Description <span className="text-destructive">*</span></Label>
-            <Textarea id="pe-description" name="description" defaultValue={product.description} rows={3} required />
+            <Label>Description</Label>
+            <RichTextField name="description" defaultValue={product.description} />
           </div>
 
           <div className="space-y-2">
