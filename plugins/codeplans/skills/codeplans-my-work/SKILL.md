@@ -10,7 +10,9 @@ available, stop and tell the user to connect CodePlans first: create a key
 under **Settings → API Keys** and run
 `claude mcp add --transport http codeplans https://<your-codeplans>/api/mcp/mcp --header "Authorization: Bearer cpk_…"`.
 
-1. `get_my_work` (optionally for one `productId`). It returns the same bands
+1. `get_my_work` (optionally for one `productId`). To answer "what's new",
+   pass `since` with the time of their last session; rows are then marked
+   `isNew` or `isChanged`. It returns the same bands
    as the My Work page: `needsYou` (each with a verb, the reason it's theirs
    and a link; review items also carry the review queue's `section` and
    `rank`), `inFlight` (tasks grouped by plan, plans they own, specs
@@ -20,10 +22,10 @@ under **Settings → API Keys** and run
    blocked tasks), then what's in flight. Include links. Don't dump raw
    lists.
 4. Suggest the next thing to pick up and offer to start it. When they choose
-   a task or plan, read it with `get_code_plan` and, for the assets involved,
-   follow `/codeplans-context`.
+   a work item, task or plan, continue with `/codeplans-work`.
 5. Only call `mark_notifications_done` for the notifications the user says
-   they've dealt with.
+   they've dealt with. For "not now", `snooze_notifications` hides them until
+   a date.
 6. If reviews are a large part of it, offer a review sweep (below).
 
 ## Review sweep
@@ -39,15 +41,20 @@ review backlog, ratify work that went ahead):
 2. Take the next few items in rank order (drill down with `section`, `lens`,
    `limit` and `cursor`). For each, read the subject with `get_spec` or
    `get_code_plan`, its bundle (a plan and its specs arrive together, specs
-   first) and, when `versionsBehind` is set, the pinned version with
-   `get_spec_revision`. Summarise what it commits to and what was actually
-   delivered, and say why it is ranked there (the row's `why`).
+   first). `diff_spec` shows what changed in a spec: with no versions given,
+   since the one they last decided on (`look_again` rows); with `fromVersion`
+   set to `version` minus `versionsBehind`, since the one the work was built
+   from. Summarise what it commits to and what was actually delivered, and
+   say why it is ranked there (the row's `why`).
 3. The user states a decision for each item. Record exactly those: specs
    with `approve_spec` (several at once, each with the version they read;
    `activate: true` only if they ask), anything with an open review with
    `decide_review`. When the approval was given outside CodePlans, ask for a
    ratification note (who approved, when, through what channel) and pass
    `ratified: true` with it.
+   To put a requested review off, `defer_review_item` takes the row's
+   `reviewId` and `until` a date or `untilChanged`; `undefer_review_item`
+   brings it back.
 4. Fetch the next few. Stop when the user does.
 5. Report what was recorded, what is still waiting on other reviewers
    (`stillWaitingOn`, `waitingOn`) and what failed, with the reason.
@@ -56,5 +63,5 @@ Never record a decision the user has not stated for that item: no "approve
 the rest", no inferring approval from silence or from a summary they liked.
 Every decision you record is stored and shown as recorded through an agent
 with their API key. If a row has `canDecide: false`, say why (its `note`:
-a read-only key, or the product blocks agent decisions) and give them the
+a read-only or author-only key, or the product blocks agent decisions) and give them the
 `url` to decide in the app.

@@ -189,9 +189,9 @@ still draft or active. The release notes derive themselves from the work items
 the plans delivered.
 
 Each of these workflows is also published as an agent skill
-(`/codeplans-context`, `/codeplans-log`, `/codeplans-spec`,
-`/codeplans-close-plan`, `/codeplans-release` and more). Install them with
-`npx skills add SylonZero/CodePlans`, or in Claude Code as a plugin that also
+(`/codeplans-context`, `/codeplans-work`, `/codeplans-log`,
+`/codeplans-spec`, `/codeplans-close-plan`, `/codeplans-release` and more).
+Install them with `npx skills add SylonZero/CodePlans`, or in Claude Code as a plugin that also
 connects the MCP server. See [Agent Skills](agent-skills.md).
 
 ## AI drafting

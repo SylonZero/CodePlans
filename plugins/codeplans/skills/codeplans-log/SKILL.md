@@ -38,12 +38,23 @@ PR/MR. Then:
    the plan itself (setup, installs, a release step). Assign by email where
    known, then `update_task_status` to `done` for what has landed.
 6. Call `activate_plan` if work is underway. It refuses while an open linked
-   item has no tasks; plan that item rather than overriding.
+   item has no tasks; plan that item rather than overriding. In a gated
+   product it also needs an approval, and so does moving a task to
+   `in_progress` or `done`: record everything else, tell the user, and offer
+   to open a review with `request_review`.
 7. **Follow-ups**: `create_work_item` for anything discovered but not done:
    `tech_debt` (with `assetId` and `area`) for known gaps, `bug` for defects,
    `feature` or `enhancement` for the rest. Leave them **unlinked** and open;
    they need no tasks until someone picks them up.
-8. If the plan's work is fully shipped and merged, ASK before calling
-   `complete_plan`: it posts comments to linked tracker issues. After
-   completion, `/codeplans-close-plan` records design notes.
+8. If the plan's work is fully shipped and merged, offer to close it out with
+   `/codeplans-close-plan`, which completes the plan, resolves the items it
+   delivered and records design notes. Don't call `complete_plan` from here:
+   on its own it leaves those items open.
 9. Finish with `get_code_plan` and show the user the result to verify.
+
+This records work after the fact. To plan and track it from the start, use
+`/codeplans-work`.
+
+If a call is refused because the key is author-only (it can't activate or
+complete plans), do the rest, then tell the user which step is left for them
+to do in the app.

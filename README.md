@@ -447,7 +447,7 @@ In VS Code's Copilot Chat instead, add the same URL/header under a `"servers"` e
 }
 ```
 
-**Agent skills** — CodePlans publishes [agent skills](docs/guides/agent-skills.md) for its workflows (`/codeplans-model`, `/codeplans-context`, `/codeplans-log`, `/codeplans-spec`, `/codeplans-close-plan`, `/codeplans-release`, `/codeplans-my-work`, `/codeplans-capture`). In Claude Code, the plugin installs them and connects the MCP server in one go; it asks for your CodePlans URL and API key:
+**Agent skills** — CodePlans publishes [agent skills](docs/guides/agent-skills.md) for its workflows (`/codeplans-model`, `/codeplans-context`, `/codeplans-work`, `/codeplans-log`, `/codeplans-spec`, `/codeplans-close-plan`, `/codeplans-release`, `/codeplans-my-work`, `/codeplans-capture`). In Claude Code, the plugin installs them and connects the MCP server in one go; it asks for your CodePlans URL and API key:
 
 ```text
 /plugin marketplace add SylonZero/CodePlans

@@ -20,9 +20,11 @@ body; a git URL is only provenance.
    and associations. Implement against the current version, and note it.
 3. If the spec is `draft` or `in_review`, tell the user: it may not be agreed
    yet.
-4. Plan the work before coding: for each work item the spec covers, read the
-   code it touches and call `plan_work_item` with the ordered technical steps,
-   at least one. Then link the items to the code plan and `activate_plan`.
+   For a long spec, `get_spec_outline` lists the sections and
+   `get_spec_section` reads one at a time. `diff_spec` shows what changed
+   between two versions.
+4. Plan the work before coding with `/codeplans-work`: each work item the spec
+   covers becomes ordered tasks in a code plan. Link the spec to that plan.
 
 ## Writing a new spec
 
@@ -49,13 +51,21 @@ body; a git URL is only provenance.
   new draft, carries the associations over, and marks the old spec
   superseded.
 - **Status only**: `update_spec` with `status` saves in place without a new
-  version. Don't activate a spec on the user's behalf unless they ask.
+  version. Don't activate a spec on the user's behalf unless they ask. In a
+  gated product it can't be activated until an approval covers its current
+  version.
 - If the change comes with finished work on an asset, prefer
   `record_design_note` with `revisesSpecId` and `revisedSpecBody` (see
   `/codeplans-close-plan`) so the note and the revision are linked.
 
 ## Reviewing and approving specs
 
+- To ask for a review, finish the text first (a later edit needs a new
+  approval), then ASK and call `request_review` with `subjectType: spec`, the
+  spec's id as `subjectId` and a short `note`. Reviewers are suggested from
+  the product's responsibilities and notified; if nobody is suggested, ask
+  the user who should review and pass `reviewerEmails`. `get_review` shows
+  who still has to decide.
 - To approve, the user states it per spec and you record it with
   `approve_spec`, passing the version they read as `expectedVersion`. With
   `activate: true` an approved spec is activated through the normal checks;
@@ -72,3 +82,7 @@ body; a git URL is only provenance.
   decision you record is shown as recorded through an agent, with their key.
 
 Never write `specUrl` on a plan or work item; it is deprecated.
+
+If a call is refused because the key is author-only (it can't activate,
+approve or supersede specs), do the rest, then tell the user which step is
+left for them to do in the app.
