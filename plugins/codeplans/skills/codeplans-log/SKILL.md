@@ -27,17 +27,23 @@ PR/MR. Then:
    plan's `specUrl`; it is deprecated.
 3. **Record delivery**: `update_plan_asset` for each targeted asset with the
    branch, PR/MR URL, `prStatus` and a short note. In a monorepo, put the PR
-   URL on the primary asset and use `notes` on the others. Call
-   `activate_plan` if work is underway.
-4. **Tasks**: `create_task` for each completed or planned piece of work
-   (assign by email where known), then `update_task_status` to `done` for
-   what has landed.
-5. **Work items**: `create_work_item` for anything discovered but not done:
+   URL on the primary asset and use `notes` on the others.
+4. **Work items this plan delivers**: find the features, bugs or debt the
+   work addresses (`list_work_items`, `create_work_item` if there is none) and
+   link them with `link_work_item_to_plan`. Linking means this plan delivers
+   the item.
+5. **Tasks**: break each linked item into the technical steps that built it,
+   or will, with `plan_work_item`: at least one task per item, in the order to
+   do them. Use `create_task` with `codePlanId` only for work that belongs to
+   the plan itself (setup, installs, a release step). Assign by email where
+   known, then `update_task_status` to `done` for what has landed.
+6. Call `activate_plan` if work is underway. It refuses while an open linked
+   item has no tasks; plan that item rather than overriding.
+7. **Follow-ups**: `create_work_item` for anything discovered but not done:
    `tech_debt` (with `assetId` and `area`) for known gaps, `bug` for defects,
-   `feature` or `enhancement` for follow-ups. Link the ones this plan
-   addresses with `link_work_item_to_plan`. Leave explicit non-goals unlinked
-   and open.
-6. If the plan's work is fully shipped and merged, ASK before calling
+   `feature` or `enhancement` for the rest. Leave them **unlinked** and open;
+   they need no tasks until someone picks them up.
+8. If the plan's work is fully shipped and merged, ASK before calling
    `complete_plan`: it posts comments to linked tracker issues. After
    completion, `/codeplans-close-plan` records design notes.
-7. Finish with `get_code_plan` and show the user the result to verify.
+9. Finish with `get_code_plan` and show the user the result to verify.

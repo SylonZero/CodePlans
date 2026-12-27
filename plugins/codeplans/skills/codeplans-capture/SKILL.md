@@ -29,12 +29,12 @@ is unclear.
 
 | Docs pattern | CodePlans record |
 |---|---|
-| Active plan docs (e.g. `docs/codeplans/<domain>/*.md`) | Code plan targeting the domain's assets; ✅ sections become done tasks, unchecked ones open tasks |
+| Active plan docs (e.g. `docs/codeplans/<domain>/*.md`) | Code plan targeting the domain's assets; ✅ sections become done tasks, unchecked ones open tasks. Steps that build a linked work item go on that item (`plan_work_item`); the rest go on the plan (`create_task`) |
 | Completed plan docs (`.../completed/*.md`) | Skip by default (offer a historical backfill) |
 | Remediation backlog (`docs/remediation-backlog/*.md`) | `tech_debt` work items (Parked means open), `area` from the module path |
 | Idea lists (e.g. `code-notes.md`) | Open, unlinked `enhancement` items |
-| Draft specs (`docs/draft-specs/*.md`) | Open `feature` work items: pure demand, unlinked, no tasks |
-| Partially implemented specs | One item per unshipped section, planned or in progress, linked to its plan |
+| Draft specs (`docs/draft-specs/*.md`) | Open `feature` work items: pure demand, unlinked. Add tasks only if the spec already lists implementation steps |
+| Partially implemented specs | One item per unshipped section, planned or in progress, linked to its plan and planned as at least one task |
 | Fully implemented specs (`docs/specs/`) | Native specs linked to delivered plans, items and assets |
 | ADRs, release notes | Skip |
 
@@ -63,7 +63,8 @@ On approval, for each document:
    `supersede_spec` when the approach changed.
 3. Create or update the plans (`create_code_plan`, `create_task`,
    `update_task_status`) and work items (`create_work_item`,
-   `link_work_item_to_plan`).
+   `plan_work_item`, `link_work_item_to_plan`). Every open item linked to a
+   plan needs at least one task before `activate_plan` accepts the plan.
 4. `link_spec` to the relevant assets, work items and plans. Plan links
    declare `creates`, `revises` or `references`; asset and work item links
    take no relationship type. Never write `specUrl`; it is deprecated.

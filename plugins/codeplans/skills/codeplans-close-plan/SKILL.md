@@ -26,8 +26,8 @@ under **Settings → API Keys** and run
 4. **Complete and resolve in one call**: ASK before calling `complete_plan`,
    because it posts completion comments to linked tracker issues. Pass
    `resolveLinkedWorkItems`: the ids of the delivered items, or `true` to
-   resolve every linked open item that is not mirrored from a tracker and not
-   on another open plan. Read the result: `resolvedWorkItems` is what closed,
+   resolve every linked open item that is not mirrored from a tracker, not on
+   another open plan, and has no unfinished tasks. Read the result: `resolvedWorkItems` is what closed,
    `skippedWorkItems` says why something didn't, and `openLinkedWorkItems`
    is what is still open. Tell the user about anything left open and why.
 5. **Design notes**: for each significantly changed asset,

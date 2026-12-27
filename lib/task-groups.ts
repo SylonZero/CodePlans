@@ -33,6 +33,12 @@ export function groupPlanTasks<T extends { workItemId?: string | null; status: s
   return [group(null), ...items.map(group)]
 }
 
+/** The open work items nobody has broken into tasks yet. */
+export function unplannedWorkItems<I extends GroupItem>(items: I[], tasks: { workItemId?: string | null }[]): I[] {
+  const planned = new Set(tasks.map((t) => t.workItemId))
+  return items.filter((i) => isOpen(i) && !planned.has(i.id))
+}
+
 /** `ids` with `id` moved after another one, or first (null). */
 export function placeAfter(ids: string[], id: string, after: string | null): string[] {
   const rest = ids.filter((x) => x !== id)

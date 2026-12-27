@@ -62,10 +62,12 @@ export const planCreate: Command = {
 export const planActivate: Command = {
   name: 'plan activate',
   summary: 'Move a draft plan to active (the review workflow may require an approval first)',
-  usage: 'codeplans plan activate <planId>',
+  usage: 'codeplans plan activate <planId> [--allow-unplanned]',
+  details: 'Every open work item linked to the plan needs at least one task first (codeplans item plan). --allow-unplanned activates without them.',
+  options: { 'allow-unplanned': { type: 'boolean' } },
   minArgs: 1,
-  async run(ctx, [id]) {
-    const plan = await ctx.client().call<Created>('activate_plan', { id })
+  async run(ctx, [id], values) {
+    const plan = await ctx.client().call<Created>('activate_plan', { id, ...(values['allow-unplanned'] ? { allowUnplannedWorkItems: true } : {}) })
     done(ctx, plan, `Activated "${plan.title ?? id}"`)
   },
 }
@@ -92,14 +94,17 @@ export const planComplete: Command = {
 
 export const taskAdd: Command = {
   name: 'task add',
-  summary: 'Add a task to a plan (re-adding the same title does nothing, so scripts can re-run)',
-  usage: 'codeplans task add <planId> <title> [--priority low|medium|high|critical] [--assignee <email>] [--description <text> | --description-file <path|->]',
-  options: { priority: { type: 'string' }, assignee: { type: 'string' }, description: { type: 'string' }, 'description-file': { type: 'string' } },
-  minArgs: 2,
-  async run(ctx, [codePlanId, ...words], values) {
+  summary: 'Add a task to a plan, or to a work item with --item (re-adding the same title does nothing, so scripts can re-run)',
+  usage: 'codeplans task add <planId> <title> | --item <workItemId> <title> [--priority low|medium|high|critical] [--assignee <email>] [--description <text> | --description-file <path|->]',
+  options: { item: { type: 'string' }, priority: { type: 'string' }, assignee: { type: 'string' }, description: { type: 'string' }, 'description-file': { type: 'string' } },
+  minArgs: 1,
+  async run(ctx, args, values) {
+    const workItemId = str(values.item)
+    const [codePlanId, ...words] = workItemId ? [undefined, ...args] : args
     const title = words.join(' ')
+    if (!title) throw new CliError(`Usage: ${taskAdd.usage}`, EXIT.usage)
     const task = await ctx.client().call<Created>('create_task', {
-      codePlanId, title, priority: oneOf(str(values.priority), PRIORITIES, 'priority') ?? 'medium', description: description(values) ?? '',
+      ...(workItemId ? { workItemId } : { codePlanId }), title, priority: oneOf(str(values.priority), PRIORITIES, 'priority') ?? 'medium', description: description(values) ?? '',
       ...(str(values.assignee) ? { assigneeEmail: str(values.assignee) } : {}),
     })
     done(ctx, task, `Task "${title}" ${paint(ctx.out, 'dim', task.id)}`)
@@ -121,6 +126,21 @@ function taskStatus(name: string, status: 'in_progress' | 'done' | 'not_started'
 export const taskStart = taskStatus('task start', 'in_progress', 'Started', 'Start a task (the review workflow may require the plan to be approved)')
 export const taskDone = taskStatus('task done', 'done', 'Done', 'Mark a task done')
 export const taskReset = taskStatus('task reset', 'not_started', 'Reset', 'Move a task back to not started')
+
+type Planned = { tasks: Created[] }
+
+export const itemPlan: Command = {
+  name: 'item plan',
+  summary: 'Break a work item into tasks, in order (titles it already has are kept, so scripts can re-run)',
+  usage: 'codeplans item plan <workItemId> "<first step>" ["<next step>"]…',
+  details: 'Quote each step: every argument after the id becomes one task. Works before the item is in any plan.',
+  minArgs: 2,
+  async run(ctx, [workItemId, ...titles]) {
+    const planned = await ctx.client().call<Planned>('plan_work_item', { workItemId, tasks: titles.map((title) => ({ title })) })
+    done(ctx, planned, `The work item has ${planned.tasks.length} task${planned.tasks.length === 1 ? '' : 's'}:`)
+    if (!ctx.out.json) for (const [i, t] of planned.tasks.entries()) ctx.out.print(`  ${i + 1}. ${t.title} ${paint(ctx.out, 'dim', t.id)}`)
+  },
+}
 
 export const itemAdd: Command = {
   name: 'item add',

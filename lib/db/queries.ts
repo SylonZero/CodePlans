@@ -48,7 +48,8 @@ import type {
   AssetType,
 } from '@/lib/types'
 import { effectiveLayer } from '@/lib/types'
-import { OPEN_WORK_ITEM_STATUSES, planStaleReason } from '@/lib/work-item-buckets'
+import { planStaleReason } from '@/lib/work-item-buckets'
+import { unplannedWorkItems } from '@/lib/task-groups'
 
 // ---------------------------------------------------------------------------
 // Access control
@@ -541,8 +542,7 @@ export async function getCodePlan(id: string, userId: string): Promise<CodePlanD
     assigneeIds: resolvedAssignees.map((u) => u.id),
     taskCount,
     completedTaskCount,
-    unplannedWorkItemCount: linkedItems.filter((i) => (OPEN_WORK_ITEM_STATUSES as readonly string[]).includes(i.status)
-      && !planTasks.some((t) => t.workItemId === i.id)).length,
+    unplannedWorkItemCount: unplannedWorkItems(linkedItems, planTasks).length,
     workItemGroups: linkedItems.map((i) => ({ ...i, source: i.source as ItemSource })),
     progress: taskCount > 0 ? Math.round((completedTaskCount / taskCount) * 100) : 0,
     createdAt: plan.createdAt.toISOString(),

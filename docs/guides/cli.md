@@ -74,8 +74,9 @@ command's options. Products can be given by slug, name or id.
 | `codeplans products` | Products with asset, plan and work item counts |
 | `codeplans product <slug>` | A product's assets and dependencies |
 | `codeplans plans [--product] [--status] [--type]` | Plans with progress |
-| `codeplans plan <planId>` | A plan's tasks, target assets with branches and PRs, and linked work items |
+| `codeplans plan <planId>` | A plan's tasks grouped by work item, target assets with branches and PRs, and linked work items |
 | `codeplans items [--product] [--type] [--status] [--severity] [--tag] [--plan] [--limit] [--cursor]` | Work items. When there are more, it prints the `--cursor` for the next page |
+| `codeplans item <itemId>` | A work item, its tasks in order, and the plans that deliver it |
 | `codeplans search <words…> [--type]… [--product] [--limit]` | Text search across products, assets, plans, tasks, work items, specs and releases |
 | `codeplans tools` | Every MCP tool the server offers |
 
@@ -84,11 +85,12 @@ command's options. Products can be given by slug, name or id.
 | Command | What it does |
 |---|---|
 | `codeplans plan create --product <slug> --title <t> [--type] [--asset <name>]… [--item <id>]… [--description … \| --description-file <path\|->] [--tag]… [--owner <email>] [--deadline <date>]` | Creates a draft plan. Assets are given by name |
-| `codeplans plan activate <planId>` | Moves a draft plan to active |
-| `codeplans plan complete <planId> [--resolve-linked]` | Marks a plan completed and reports linked work items still open. `--resolve-linked` resolves the ones that are safe to (not mirrored, not on another open plan) |
-| `codeplans task add <planId> <title…> [--priority] [--assignee <email>] [--description]` | Adds a task. Re-adding the same title does nothing, so scripts can run again |
+| `codeplans plan activate <planId> [--allow-unplanned]` | Moves a draft plan to active. Every open work item linked to it needs at least one task, unless you pass `--allow-unplanned` |
+| `codeplans plan complete <planId> [--resolve-linked]` | Marks a plan completed and reports linked work items still open. `--resolve-linked` resolves the ones that are safe to (not mirrored, not on another open plan, no unfinished tasks) |
+| `codeplans task add <planId> <title…> [--priority] [--assignee <email>] [--description]` | Adds a task to the plan itself. Use `--item <itemId>` in place of the plan id to add it to a work item. Re-adding the same title does nothing, so scripts can run again |
 | `codeplans task start\|done\|reset <taskId>` | Sets a task's status |
 | `codeplans item add --product <slug> --title <t> --type <type> [--severity] [--asset <name>] [--area] [--description] [--tag]…` | Files a work item |
+| `codeplans item plan <itemId> "<step>"…` | Breaks a work item into tasks, in the order given. Steps it already has are kept, so scripts can run again |
 | `codeplans item status <itemId> <status>` | Sets a work item's status: `open`, `planned`, `in_progress`, `resolved` or `wont_do` |
 | `codeplans review decide <reviewId> approved\|changes_requested\|commented --version <n> [--note] [--ratify --ratification-note <text>]` | Records your own decision on a review, against the version you reviewed. It is shown as recorded through an agent, with your key. `--ratify` records an approval given outside CodePlans and needs a note saying who approved, when and how |
 | `codeplans apply <manifest.json\|-> [--dry-run]` | Sets up products, assets, dependencies and responsibilities; see below |
@@ -216,13 +218,15 @@ Check what's waiting on you when a shell opens. Add this to `~/.zshrc`:
 codeplans me 2>/dev/null
 ```
 
-Open a plan and its tasks from a script:
+Plan a work item and open the plan that delivers it from a script:
 
 ```bash
+item=$(codeplans item add --product payments --type feature \
+  --title "Failed payouts are retried" --json | jq -r .id)
+codeplans item plan "$item" "Add retry queue" "Alert on repeated failures"
 plan=$(codeplans plan create --product payments --title "Retry failed payouts" \
-  --asset "Payments API" --description-file plan.md --json | jq -r .id)
-codeplans task add "$plan" "Add retry queue" --priority high
-codeplans task add "$plan" "Alert on repeated failures"
+  --asset "Payments API" --item "$item" --description-file plan.md --json | jq -r .id)
+codeplans task add "$plan" "Provision the queue" --priority high
 codeplans plan activate "$plan"
 ```
 
