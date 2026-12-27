@@ -1,9 +1,10 @@
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from './index'
-import { assetOwners, assets, codePlanAssets, codePlans, comments, productMembers, reviewDecisions, reviewParticipants, reviews, specLinks, specRevisions, specs, tasks, users } from './schema'
+import { assetOwners, assets, codePlanAssets, codePlans, comments, productMembers, reviewDecisions, reviewParticipants, reviews, specLinks, specRevisions, specs, users } from './schema'
 import { ForbiddenError, NOT_ACCESSIBLE_MESSAGE, assertCanWrite, getProductRole } from './authz'
 import { logAudit } from './audit'
+import { planTaskRows } from './plan-tasks'
 import { specAssetAnchors } from './specs'
 import { getProductAudience } from './comments'
 import { AGENT_DECISIONS_BLOCKED, getAgentDecisions, getWorkflowLevel } from './workflow'
@@ -146,7 +147,7 @@ async function isRetroactive(subjectType: ReviewSubjectType, subjectId: string, 
   if (subjectType === 'spec') return (await specDeliveries([subjectId])).get(subjectId)?.deliveryState !== 'not_started'
   if (status === 'completed') return true
   if (status !== 'active') return false
-  return (await db.select({ id: tasks.id }).from(tasks).where(and(eq(tasks.codePlanId, subjectId), inArray(tasks.status, ['in_progress', 'done']))).limit(1)).length > 0
+  return (await planTaskRows([subjectId], ['in_progress', 'done'])).length > 0
 }
 
 export type SuggestedReviewer = { userId: string; name: string; reason: ReviewReason; required: boolean; detail: string }

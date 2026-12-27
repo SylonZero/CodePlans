@@ -8,6 +8,6 @@ import { tasks } from '@/lib/db/schema'
 export default async function TasksRedirect({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const raw = (await searchParams).task
   const id = typeof raw === 'string' ? raw : undefined
-  const task = id ? await db.query.tasks.findFirst({ where: eq(tasks.id, id), columns: { codePlanId: true } }) : undefined
-  redirect(task ? `/plans/${task.codePlanId}?task=${id}` : '/plans')
+  const task = id ? await db.query.tasks.findFirst({ where: eq(tasks.id, id), columns: { codePlanId: true, workItemId: true } }) : undefined
+  redirect(!task ? '/plans' : task.codePlanId ? `/plans/${task.codePlanId}?task=${id}` : `/work-items?item=${task.workItemId}`)
 }

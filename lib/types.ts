@@ -200,7 +200,11 @@ export interface CodePlan extends Attribution {
 
 export interface Task extends Attribution {
   id: string
-  codePlanId: string
+  /** The owner: a task belongs to a code plan or a work item, never both. */
+  codePlanId: string | null
+  workItemId: string | null
+  /** Set when a work item owns the task. */
+  workItemTitle?: string
   assetId?: string
   title: string
   description: string

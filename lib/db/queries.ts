@@ -1,6 +1,6 @@
 import { getAssetSpecs } from './specs'
 import type { DesignNotePattern } from '@/lib/review-metadata'
-import { sortTasks } from '@/lib/task-order'
+import { countsTowardProgress, planTaskCounts, planTaskRows, planWorkItems, shownOnPlan, sortPlanTasks } from './plan-tasks'
 import { specEvents } from './schema'
 import { db } from './index'
 import {
@@ -130,25 +130,28 @@ export async function getDashboardStats(userId: string, productId?: string): Pro
     db
       .select({ count: sql<number>`CAST(count(*) AS INTEGER)` })
       .from(tasks)
-      .innerJoin(codePlans, eq(tasks.codePlanId, codePlans.id))
-      .where(inArray(codePlans.productId, ids)),
+      .leftJoin(codePlans, eq(tasks.codePlanId, codePlans.id))
+      .leftJoin(workItems, eq(tasks.workItemId, workItems.id))
+      .where(inArray(taskProductId, ids)),
     db
       .select({ count: sql<number>`CAST(count(*) AS INTEGER)` })
       .from(tasks)
-      .innerJoin(codePlans, eq(tasks.codePlanId, codePlans.id))
+      .leftJoin(codePlans, eq(tasks.codePlanId, codePlans.id))
+      .leftJoin(workItems, eq(tasks.workItemId, workItems.id))
       .where(
         and(
-          inArray(codePlans.productId, ids),
+          inArray(taskProductId, ids),
           eq(tasks.status, 'done')
         )
       ),
     db
       .select({ count: sql<number>`CAST(count(*) AS INTEGER)` })
       .from(tasks)
-      .innerJoin(codePlans, eq(tasks.codePlanId, codePlans.id))
+      .leftJoin(codePlans, eq(tasks.codePlanId, codePlans.id))
+      .leftJoin(workItems, eq(tasks.workItemId, workItems.id))
       .where(
         and(
-          inArray(codePlans.productId, ids),
+          inArray(taskProductId, ids),
           eq(tasks.status, 'done'),
           gte(tasks.updatedAt, new Date(Date.now() - 7 * 24 * 60 * 60 * 1000))
         )
@@ -393,13 +396,7 @@ export async function getCodePlans(userId: string, filters: PlanFilters = {}): P
       productName: products.name,
       releaseName: releases.name,
       releaseStatus: releases.status,
-      taskCount: sql<number>`(
-        select CAST(count(*) AS INTEGER) from tasks where tasks.code_plan_id = code_plans.id
-      )`,
-      completedTaskCount: sql<number>`(
-        select CAST(count(*) AS INTEGER) from tasks
-        where tasks.code_plan_id = code_plans.id and tasks.status = 'done'
-      )`,
+      ...planTaskCounts,
     })
     .from(codePlans)
     .innerJoin(products, eq(codePlans.productId, products.id))
@@ -416,10 +413,7 @@ export async function getCodePlans(userId: string, filters: PlanFilters = {}): P
           .select({ codePlanId: codePlanAssets.codePlanId, assetId: codePlanAssets.assetId })
           .from(codePlanAssets)
           .where(inArray(codePlanAssets.codePlanId, planIds)),
-        db
-          .select({ codePlanId: tasks.codePlanId, assigneeId: tasks.assigneeId })
-          .from(tasks)
-          .where(and(inArray(tasks.codePlanId, planIds), isNotNull(tasks.assigneeId))),
+        planTaskRows(planIds),
       ])
     : [[], []]
 
@@ -430,9 +424,9 @@ export async function getCodePlans(userId: string, filters: PlanFilters = {}): P
   const assigneesByPlan = new Map<string, Set<string>>()
   for (const l of taskAssigneeLinks) {
     if (!l.assigneeId) continue
-    const set = assigneesByPlan.get(l.codePlanId) ?? new Set<string>()
+    const set = assigneesByPlan.get(l.planId) ?? new Set<string>()
     set.add(l.assigneeId)
-    assigneesByPlan.set(l.codePlanId, set)
+    assigneesByPlan.set(l.planId, set)
   }
 
   return rows.map((r) => ({
@@ -476,11 +470,9 @@ export async function getCodePlan(id: string, userId: string): Promise<CodePlanD
   })
   if (!product) return null
 
-  const [unorderedTasks, planAssetRows] = await Promise.all([
-    db.query.tasks.findMany({
-      where: eq(tasks.codePlanId, id),
-      orderBy: asc(tasks.createdAt),
-    }),
+  const [unorderedTasks, linkedItems, planAssetRows] = await Promise.all([
+    db.select().from(tasks).where(shownOnPlan(id)),
+    planWorkItems(id),
     db
       .select({
         id: codePlanAssets.id,
@@ -496,8 +488,9 @@ export async function getCodePlan(id: string, userId: string): Promise<CodePlanD
       .where(eq(codePlanAssets.codePlanId, id)),
   ])
 
-  // Title order, numbers compared naturally (T2 before T10): agents number their tasks.
-  const planTasks = sortTasks(unorderedTasks)
+  // The plan's own tasks, then each linked work item's.
+  const planTasks = sortPlanTasks(unorderedTasks, linkedItems.map((i) => i.id))
+  const itemOf = new Map(linkedItems.map((i) => [i.id, i]))
   const resolvedAssets = planAssetRows.map((r) => ({ id: r.assetId, name: r.assetName }))
 
   // Assignees are derived from who's actually assigned to the plan's tasks —
@@ -507,7 +500,7 @@ export async function getCodePlan(id: string, userId: string): Promise<CodePlanD
     ? await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, assigneeIds))
     : []
 
-  const taskCount = planTasks.length
+  const taskCount = planTasks.filter((t) => countsTowardProgress(t, t.workItemId ? itemOf.get(t.workItemId)?.status : null)).length
   const completedTaskCount = planTasks.filter((t) => t.status === 'done').length
 
   return {
@@ -549,6 +542,8 @@ export async function getCodePlan(id: string, userId: string): Promise<CodePlanD
     tasks: planTasks.map((t) => ({
       id: t.id,
       codePlanId: t.codePlanId,
+      workItemId: t.workItemId,
+      workItemTitle: t.workItemId ? itemOf.get(t.workItemId)?.title : undefined,
       assetId: t.assetId ?? undefined,
       title: t.title,
       description: t.description,
@@ -597,10 +592,37 @@ type TaskFilters = {
 }
 
 export type TaskWithContext = Task & {
-  planTitle: string
-  planStatus: CodePlanStatus
+  /**
+   * The plan the task is seen through: its own plan or, for a work item's
+   * task, the plan asked for, else the item's most current plan. Null when the
+   * item is in no plan.
+   */
+  planId: string | null
+  planTitle: string | null
+  planStatus: CodePlanStatus | null
   assetName: string | null
   assigneeName: string | null
+}
+
+// A task's product is its owner's.
+export const taskProductId = sql`coalesce(${codePlans.productId}, ${workItems.productId})`
+
+/** The plan each work item's tasks are seen through: `planId` when given, else active before draft before finished. */
+async function contextPlans(workItemIds: string[], planId?: string) {
+  const out = new Map<string, { id: string; title: string; status: CodePlanStatus }>()
+  if (!workItemIds.length) return out
+  const links = await db
+    .select({ workItemId: workItemCodePlans.workItemId, id: codePlans.id, title: codePlans.title, status: codePlans.status })
+    .from(workItemCodePlans)
+    .innerJoin(codePlans, eq(workItemCodePlans.codePlanId, codePlans.id))
+    .where(and(inArray(workItemCodePlans.workItemId, workItemIds), planId ? eq(codePlans.id, planId) : undefined))
+    .orderBy(asc(workItemCodePlans.createdAt))
+  const rank: CodePlanStatus[] = ['active', 'draft', 'completed', 'cancelled']
+  for (const { workItemId, ...plan } of links) {
+    const current = out.get(workItemId)
+    if (!current || rank.indexOf(plan.status) < rank.indexOf(current.status)) out.set(workItemId, plan)
+  }
+  return out
 }
 
 export async function getTasks(userId: string, filters: TaskFilters = {}): Promise<TaskWithContext[]> {
@@ -610,17 +632,18 @@ export async function getTasks(userId: string, filters: TaskFilters = {}): Promi
   if (ids.length === 0) return []
 
   const conditions = [
-    inArray(codePlans.productId, ids),
+    inArray(taskProductId, filters.productId ? ids.filter((id) => id === filters.productId) : ids),
   ]
   if (filters.status) conditions.push(eq(tasks.status, filters.status))
-  if (filters.planId) conditions.push(eq(tasks.codePlanId, filters.planId))
+  if (filters.planId) conditions.push(shownOnPlan(filters.planId))
   if (filters.assigneeId) conditions.push(eq(tasks.assigneeId, filters.assigneeId))
-  if (filters.productId) conditions.push(eq(codePlans.productId, filters.productId))
 
   const rows = await db
     .select({
       id: tasks.id,
       codePlanId: tasks.codePlanId,
+      workItemId: tasks.workItemId,
+      workItemTitle: workItems.title,
       assetId: tasks.assetId,
       title: tasks.title,
       description: tasks.description,
@@ -648,15 +671,23 @@ export async function getTasks(userId: string, filters: TaskFilters = {}): Promi
       assigneeName: users.name,
     })
     .from(tasks)
-    .innerJoin(codePlans, eq(tasks.codePlanId, codePlans.id))
+    .leftJoin(codePlans, eq(tasks.codePlanId, codePlans.id))
+    .leftJoin(workItems, eq(tasks.workItemId, workItems.id))
     .leftJoin(assets, eq(tasks.assetId, assets.id))
     .leftJoin(users, eq(tasks.assigneeId, users.id))
     .where(and(...conditions))
     .orderBy(desc(tasks.updatedAt))
 
+  const itemPlans = await contextPlans([...new Set(rows.flatMap((r) => r.workItemId ?? []))], filters.planId)
+  const planOf = (r: (typeof rows)[number]) => r.codePlanId
+    ? { id: r.codePlanId, title: r.planTitle, status: r.planStatus }
+    : itemPlans.get(r.workItemId!) ?? { id: null, title: null, status: null }
+
   return rows.map((r) => ({
     id: r.id,
     codePlanId: r.codePlanId,
+    workItemId: r.workItemId,
+    workItemTitle: r.workItemTitle ?? undefined,
     assetId: r.assetId ?? undefined,
     title: r.title,
     description: r.description,
@@ -678,8 +709,9 @@ export async function getTasks(userId: string, filters: TaskFilters = {}): Promi
     createdByKind: r.createdByKind,
     updatedById: r.updatedById,
     updatedByKind: r.updatedByKind,
-    planTitle: r.planTitle,
-    planStatus: r.planStatus,
+    planId: planOf(r).id,
+    planTitle: planOf(r).title,
+    planStatus: planOf(r).status,
     assetName: r.assetName,
     assigneeName: r.assigneeName,
   }))
@@ -1512,6 +1544,10 @@ export type AnalyticsData = {
   insights: AnalyticsInsight[]
 }
 
+const PLAN_TYPE_FOR_ITEM: Record<WorkItemType, CodePlanType> = {
+  feature: 'feature', bug: 'bugfix', enhancement: 'improvement', ux: 'improvement', tech_debt: 'refactor',
+}
+
 const PLAN_TYPE_LABELS: Record<string, string> = {
   feature: 'Feature',
   refactor: 'Refactor',
@@ -1549,10 +1585,12 @@ export async function getAnalytics(userId: string, productId?: string): Promise<
         createdAt: tasks.createdAt,
         updatedAt: tasks.updatedAt,
         planType: codePlans.type,
+        itemType: workItems.type,
       })
       .from(tasks)
-      .innerJoin(codePlans, eq(tasks.codePlanId, codePlans.id))
-      .where(inArray(codePlans.productId, ids)),
+      .leftJoin(codePlans, eq(tasks.codePlanId, codePlans.id))
+      .leftJoin(workItems, eq(tasks.workItemId, workItems.id))
+      .where(inArray(taskProductId, ids)),
     db
       .select({
         id: assets.id,
@@ -1600,7 +1638,9 @@ export async function getAnalytics(userId: string, productId?: string): Promise<
   // --- Tasks by plan type (percentages) ---
   const typeCounts = new Map<string, number>()
   for (const t of taskRows) {
-    typeCounts.set(t.planType, (typeCounts.get(t.planType) ?? 0) + 1)
+    // A work item's tasks count under the plan type that matches the item.
+    const type = t.planType ?? PLAN_TYPE_FOR_ITEM[t.itemType!]
+    typeCounts.set(type, (typeCounts.get(type) ?? 0) + 1)
   }
   const totalTyped = taskRows.length
   const tasksByType = [...typeCounts.entries()]
@@ -2153,13 +2193,7 @@ export async function getRelease(id: string, userId: string): Promise<ReleaseDet
         title: codePlans.title,
         status: codePlans.status,
         type: codePlans.type,
-        taskCount: sql<number>`(
-          select CAST(count(*) AS INTEGER) from tasks where tasks.code_plan_id = code_plans.id
-        )`,
-        completedTaskCount: sql<number>`(
-          select CAST(count(*) AS INTEGER) from tasks
-          where tasks.code_plan_id = code_plans.id and tasks.status = 'done'
-        )`,
+        ...planTaskCounts,
       })
       .from(codePlans)
       .where(eq(codePlans.releaseId, id))

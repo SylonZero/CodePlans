@@ -1009,7 +1009,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
         return json({
           deleted: true,
           id,
-          deletedTaskCount: plan.tasks.length,
+          deletedTaskCount: plan.tasks.filter((t) => t.codePlanId === id).length,
           deletedTargetAssetCount: plan.planAssets.length,
           unlinkedWorkItemCount: linkedWorkItems.length,
         })
@@ -1310,11 +1310,6 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       async ({ id }, extra) => {
         await requireWriteTo(extra, { taskId: id })
         const userId = uid(extra)
-        const { db } = await import('@/lib/db')
-        const { tasks } = await import('@/lib/db/schema')
-        const { eq } = await import('drizzle-orm')
-        const task = await db.query.tasks.findFirst({ where: eq(tasks.id, id) })
-        if (!task || !(await getCodePlan(task.codePlanId, userId))) return json({ error: 'Task not found or not accessible' })
         if (!(await canDeleteTask(userId, id))) {
           return json({ error: 'Only the assignee/creator, or an org owner/admin, can delete this task.' })
         }

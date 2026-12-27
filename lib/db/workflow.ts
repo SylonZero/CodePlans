@@ -1,9 +1,10 @@
-import { eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray } from 'drizzle-orm'
 import { db } from './index'
-import { assetOwners, codePlanAssets, codePlans, orgSettings, productSettings, products, specLinks, specs } from './schema'
+import { assetOwners, codePlanAssets, codePlans, orgSettings, productSettings, products, specLinks, specs, workItemCodePlans, workItems } from './schema'
 import { ForbiddenError, isOrgAdmin } from './authz'
 import { logAudit } from './audit'
 import { approvalProvenance, isApprovedNow } from './review-state'
+import { taskOwner, type TaskOwner } from './plan-tasks'
 import { getEnterpriseHooks } from '@/lib/ee/registry'
 import type { ArtifactActor } from './attribution'
 import type { AgentDecisions, WorkflowLevel } from './schema.sqlite'
@@ -220,4 +221,39 @@ export async function assertActivationAllowed(input: Parameters<typeof checkActi
   const check = await checkActivation(input)
   if (!check.allowed) throw new ReviewGateError(check.reasons.length ? check.reasons.join(' ') : 'This change is blocked by the review workflow.')
   return check
+}
+
+/**
+ * Whether work can start on a task with this owner. A plan's own task needs
+ * its plan's approval. A work item's task needs one of the item's draft or
+ * active plans to pass, so breaking work down on the item is no way around the
+ * review. In a gated product an item in no such plan can be planned, not started.
+ */
+export async function checkTaskStart(owner: TaskOwner, actor: ArtifactActor, taskId?: string): Promise<{ allowed: boolean; reasons: string[] }> {
+  const check = (codePlanId: string) =>
+    checkActivation({ subjectType: 'code_plan', subjectId: codePlanId, transition: 'start_task', taskId, actor })
+  if ('codePlanId' in owner) return check(owner.codePlanId)
+
+  const plans = await db.select({ id: codePlans.id }).from(workItemCodePlans)
+    .innerJoin(codePlans, eq(workItemCodePlans.codePlanId, codePlans.id))
+    .where(and(eq(workItemCodePlans.workItemId, owner.workItemId), inArray(codePlans.status, ['draft', 'active'])))
+    .orderBy(asc(workItemCodePlans.createdAt))
+  if (!plans.length) {
+    const item = await db.query.workItems.findFirst({ where: eq(workItems.id, owner.workItemId) })
+    if (!item || (await getWorkflowLevel(item.productId)).level !== 'gated') return { allowed: true, reasons: [] }
+    return { allowed: false, reasons: ['This product uses a gated review workflow, so the work item needs to be in a code plan with an approval covering its current revision before its tasks can start.'] }
+  }
+  let blocked: { allowed: boolean; reasons: string[] } | undefined
+  for (const plan of plans) {
+    const result = await check(plan.id)
+    if (result.allowed) return result
+    blocked ??= result
+  }
+  return blocked!
+}
+
+/** Throws with the reasons when work can't start on the task. */
+export async function assertTaskCanStart(task: { id: string } & Parameters<typeof taskOwner>[0], actor: ArtifactActor): Promise<void> {
+  const check = await checkTaskStart(taskOwner(task), actor, task.id)
+  if (!check.allowed) throw new ReviewGateError(check.reasons.length ? check.reasons.join(' ') : 'This change is blocked by the review workflow.')
 }

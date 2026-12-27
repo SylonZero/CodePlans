@@ -171,6 +171,7 @@ export function PlanTasksSection({
     if (!t) return null
     return {
       ...t,
+      planId,
       planTitle,
       assetName: null,
       assigneeName: members.find((m) => m.id === t.assigneeId)?.name ?? null,

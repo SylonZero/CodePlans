@@ -5,6 +5,7 @@ import {
 } from './schema'
 import { eq, and, isNotNull } from 'drizzle-orm'
 import { canSeeProduct } from './product-access'
+import { taskOwner } from './plan-tasks'
 
 /**
  * Shared authorization library. Both the web UI (app/(dashboard)/actions.ts)
@@ -82,8 +83,8 @@ export async function canDeleteWorkItem(userId: string, workItemId: string): Pro
 export async function canDeleteTask(userId: string, taskId: string): Promise<boolean> {
   const task = await db.query.tasks.findFirst({ where: eq(tasks.id, taskId) })
   if (!task) return false
-  const plan = await db.query.codePlans.findFirst({ where: eq(codePlans.id, task.codePlanId) })
-  if (plan && (await hasOrgOverride(await getProductOrgId(plan.productId), userId))) return true
+  const productId = await productIdFor(taskOwner(task))
+  if (productId && (await hasOrgOverride(await getProductOrgId(productId), userId))) return true
   return task.createdById === userId || task.assigneeId === userId
 }
 
@@ -197,7 +198,7 @@ export async function productIdFor(target: WriteTarget): Promise<string | null> 
   }
   if ('taskId' in target) {
     const task = await db.query.tasks.findFirst({ where: eq(tasks.id, target.taskId) })
-    return task ? productIdFor({ codePlanId: task.codePlanId }) : null
+    return task ? productIdFor(taskOwner(task)) : null
   }
   if ('workItemId' in target) {
     return (await db.query.workItems.findFirst({ where: eq(workItems.id, target.workItemId) }))?.productId ?? null

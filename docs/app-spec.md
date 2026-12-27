@@ -148,7 +148,9 @@ and never overwrites later native content on reruns. See the
 | Field | Type | Notes |
 |---|---|---|
 | id | text (UUID) | PK |
-| codePlanId | text | FK → code_plans (cascade delete) |
+| codePlanId | text? | FK → code_plans (cascade delete). Owner of plan-level tasks |
+| workItemId | text? | FK → work_items (cascade delete). Owner of the steps that build a work item |
+| position | real? | Fractional order within the owner; null sorts after positioned tasks, by title (`lib/task-order.ts`) |
 | assetId | text? | FK → assets (set null on delete) |
 | title | text | |
 | description | text | |
@@ -161,6 +163,8 @@ and never overwrites later native content on reruns. See the
 | estimatedEffort | integer? | hours |
 | actualEffort | integer? | hours |
 | createdAt / updatedAt | timestamp | |
+
+**Ownership:** exactly one of `codePlanId` and `workItemId` is set (check constraint `tasks_one_owner`). A plan shows its own tasks and those of its linked work items, so queries ask `lib/db/plan-tasks.ts` which tasks a plan shows instead of filtering on `codePlanId`. A work item's tasks have one status wherever the item is linked; unlinking or deleting a plan leaves them on the item. A plan's progress leaves out unfinished tasks of a linked item that is resolved or won't do. Tasks mirrored from a tracker always belong to a plan.
 
 #### v3 foundation tables (see design-spec-v3 §5 for full field tables)
 
@@ -259,8 +263,8 @@ How sync keeps provenance straight:
 | `getProducts(userId, productId?)` | `Product[]` | Org-aware, optionally narrowed; includes `assetCount` + `activePlanCount` via correlated subqueries |
 | `getProduct(slug, userId)` | `Product & { assets }` \| `null` | Org-aware; assets ordered by createdAt desc; `dependencies` always `[]` |
 | `getCodePlans(userId, filters?)` | `CodePlan[]` | Org-aware; filters: `productId`, `status`, `type`; includes `taskCount`, `completedTaskCount`, `progress`, `productName` |
-| `getCodePlan(id, userId)` | `CodePlanDetail` \| `null` | Org-scope guarded; includes full `tasks[]`, `assignees[]`, `targetAssets[]`, `planAssets[]` (per-asset branch/PR); `progress` = % done |
-| `getTasks(userId, filters?)` | `TaskWithContext[]` | Org-aware; filters: `planId`, `assigneeId`, `status`; includes `planTitle`, `planStatus`, `assetName`, `assigneeName` |
+| `getCodePlan(id, userId)` | `CodePlanDetail` \| `null` | Org-scope guarded; includes full `tasks[]` (the plan's own first, then each linked work item's), `assignees[]`, `targetAssets[]`, `planAssets[]` (per-asset branch/PR); `progress` = % done |
+| `getTasks(userId, filters?)` | `TaskWithContext[]` | Org-aware; filters: `planId` (the plan's own tasks and its work items'), `assigneeId`, `status`; includes `planId`, `planTitle` and `planStatus` of the plan each task is seen through (null for an item in no plan), `workItemTitle`, `assetName`, `assigneeName` |
 | `getWorkItems(userId, filters?)` | `WorkItemWithContext[]` | Org-aware; filters: `productId`, `assetId`, `type`, `status`, `planId`; includes product/asset names + `linkedPlans[]` |
 | `getWorkItem(id, userId)` | `WorkItemWithContext` \| `null` | Org-scope guarded |
 | `getAssetOptions(userId)` | `{id,name,productId}[]` | Flat asset list across accessible products (dropdowns) |
@@ -294,10 +298,13 @@ How sync keeps provenance straight:
 | `createCodePlan(data, userId)` | none | Forces `status='draft'` |
 | `updateCodePlan(id, data)` | none | Bumps `updatedAt` |
 | `deleteCodePlan(id, userId)` | creatorId = userId | Returns `{ id }` or null |
-| `createTask(data)` | none | Default status=not_started |
+| `createTask(data)` | none | Needs exactly one of `codePlanId`, `workItemId`; default status=not_started; goes to the end of its owner's list, or after `afterTaskId` (null: first) |
 | `updateTask(id, data)` | none | Bumps `updatedAt` |
 | `updateTaskStatus(id, status)` | none | Narrow update, bumps `updatedAt` |
 | `deleteTask(id)` | none | Returns `{ id }` or null |
+| `moveTask(id, owner)` | none | Gives the task another owner (plan or work item), at the end of its list; mirrored tasks stay on a plan |
+| `moveTaskAfter(id, afterTaskId)` | none | Reorders within the owner (null: first); leaves `updatedAt` alone |
+| `reorderTasks(owner, taskIds)` | none | Sets the owner's task order; unlisted tasks follow |
 | `createRelease(data, userId)` | none | Forces `status='planned'` |
 | `updateRelease(id, data)` | none | Status → `shipped` sets `shippedAt`; any other status clears it |
 | `deleteRelease(id)` | none | Plans are detached (FK set null), never deleted |

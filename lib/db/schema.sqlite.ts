@@ -2,6 +2,8 @@ import {
   sqliteTable,
   text,
   integer,
+  real,
+  check,
   index,
   uniqueIndex,
   primaryKey,
@@ -470,7 +472,14 @@ export const tasks = sqliteTable('tasks', {
   updatedById: text('updated_by_id').references(() => users.id, { onDelete: 'set null' }),
   updatedByKind: text('updated_by_kind'),
   id: text('id').primaryKey().$defaultFn(() => crypto.randomUUID()),
-  codePlanId: text('code_plan_id').notNull().references(() => codePlans.id, { onDelete: 'cascade' }),
+  // Exactly one owner (tasks_one_owner): a work item, for the steps that build
+  // it, or a code plan, for work that belongs to the plan itself. A plan also
+  // shows the tasks of its linked work items; see lib/db/plan-tasks.ts.
+  codePlanId: text('code_plan_id').references(() => codePlans.id, { onDelete: 'cascade' }),
+  workItemId: text('work_item_id').references(() => workItems.id, { onDelete: 'cascade' }),
+  // Fractional index within the owner. Null sorts after positioned tasks, by
+  // title; see lib/task-order.ts.
+  position: real('position'),
   assetId: text('asset_id').references(() => assets.id, { onDelete: 'set null' }),
   title: text('title').notNull(),
   description: text('description').notNull().default(''),
@@ -497,6 +506,9 @@ export const tasks = sqliteTable('tasks', {
   updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
 }, (t) => [
   uniqueIndex('tasks_connection_external_idx').on(t.connectionId, t.externalId),
+  index('tasks_code_plan_idx').on(t.codePlanId),
+  index('tasks_work_item_idx').on(t.workItemId),
+  check('tasks_one_owner', sql`(${t.codePlanId} is null) <> (${t.workItemId} is null)`),
 ])
 
 export const syncLog = sqliteTable('sync_log', {

@@ -10,7 +10,7 @@ import { and, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm'
 import type { AnyColumn } from 'drizzle-orm'
 import { db } from './index'
 import { products, assets, codePlans, tasks, workItems, specs, releases } from './schema'
-import { productAccessWhere } from './queries'
+import { productAccessWhere, taskProductId } from './queries'
 
 import { SEARCH_TYPES, MIN_QUERY_LENGTH, type SearchOptions, type SearchResponse, type SearchResult, type SearchType } from '@/lib/search-types'
 
@@ -180,21 +180,23 @@ const RUNNERS: Record<SearchType, {
   },
   task: {
     async rows(terms, ids, limit, offset) {
-      const where = and(inArray(codePlans.productId, ids), matchAll(taskSpec, terms))
+      const where = and(inArray(taskProductId, ids), matchAll(taskSpec, terms))
       const rows = await db
         .select({
           id: tasks.id, title: tasks.title, description: tasks.description, status: tasks.status, key: tasks.externalKey,
-          planId: tasks.codePlanId, planTitle: codePlans.title, productId: codePlans.productId, updatedAt: tasks.updatedAt,
+          planId: tasks.codePlanId, planTitle: codePlans.title, workItemId: tasks.workItemId, workItemTitle: workItems.title,
+          productId: sql<string>`${taskProductId}`, updatedAt: tasks.updatedAt,
         })
-        .from(tasks).innerJoin(codePlans, eq(tasks.codePlanId, codePlans.id)).where(where)
+        .from(tasks).leftJoin(codePlans, eq(tasks.codePlanId, codePlans.id)).leftJoin(workItems, eq(tasks.workItemId, workItems.id)).where(where)
         .orderBy(titleRank(taskSpec, terms), desc(tasks.updatedAt)).limit(limit).offset(offset)
       return rows.map((r) => ({
         id: r.id, title: r.title, text: [r.description], status: r.status, key: r.key, productId: r.productId,
-        updatedAt: r.updatedAt, url: `/plans/${r.planId}?task=${r.id}`, context: r.planTitle,
+        updatedAt: r.updatedAt, url: r.planId ? `/plans/${r.planId}?task=${r.id}` : `/work-items?item=${r.workItemId}`, context: r.planTitle ?? r.workItemTitle,
       }))
     },
-    count: (terms, ids) => countOf(db.select({ n }).from(tasks).innerJoin(codePlans, eq(tasks.codePlanId, codePlans.id))
-      .where(and(inArray(codePlans.productId, ids), matchAll(taskSpec, terms)))),
+    count: (terms, ids) => countOf(db.select({ n }).from(tasks)
+      .leftJoin(codePlans, eq(tasks.codePlanId, codePlans.id)).leftJoin(workItems, eq(tasks.workItemId, workItems.id))
+      .where(and(inArray(taskProductId, ids), matchAll(taskSpec, terms)))),
   },
   work_item: {
     async rows(terms, ids, limit, offset) {
