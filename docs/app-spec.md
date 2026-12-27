@@ -454,7 +454,7 @@ Client component (`PlansClient`) with:
 #### `/plans/[id]` — Plan Detail
 - Breadcrumb: Code Plans → plan title
 - Header: title, type badge, status badge, description, product link, date range, deadline
-- Action buttons (`plan-actions.tsx`): Edit (side panel → `updateCodePlanAction`), "Activate Plan" (draft only → `activatePlanAction`), "Mark Complete" (active only → `completePlanAction`), Delete → `deleteCodePlanAction`
+- Action buttons (`plan-actions.tsx`): Edit (side panel → `updateCodePlanAction`), "Activate Plan" (draft only → `activatePlanAction`; first lists open linked work items with no tasks and lets the person activate anyway, while the MCP `activate_plan` refuses unless `allowUnplannedWorkItems` is set), "Mark Complete" (active only → `completePlanAction`), Delete → `deleteCodePlanAction`
 - **Link Milestone** (`plan-sync-dialog.tsx`): binds the plan to a GitHub milestone via an org connection; milestone issues mirror as read-only plan tasks (mixed with native tasks); Unlink converts mirrored tasks to native. Sync also refreshes `code_plan_assets.prStatus` for PR URLs in the connection's repo
 - Stats row: Overall Progress (% + progress bar + task count, over the plan's own tasks and its work items'; says when open linked items have no tasks yet), Target Assets (count + names), Assignees (avatars)
 - Tags row

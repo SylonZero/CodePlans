@@ -9,8 +9,10 @@ work onto CodePlans concepts:
 |---|---|
 | The overall change / goal | Code plan (summary description, spec URL, target assets) |
 | Branch + PR/MR | `update_plan_asset` — branch, PR URL, status per asset |
-| Pieces implemented | Tasks, marked done (assigned by email) |
-| Gaps, debt, follow-ups discovered | Work items — linked to the plan if it addresses them, left open if explicitly out of scope |
+| Features, bugs or debt the work delivers | Work items, linked to the plan |
+| Steps that built them | Tasks on each work item, in order, marked done (assigned by email). At least one per item |
+| Setup, installs, release steps | Tasks on the plan itself |
+| Gaps, debt, follow-ups discovered | Work items, open and unlinked |
 
 Install it with the other [CodePlans agent skills](agent-skills.md):
 

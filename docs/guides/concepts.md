@@ -35,7 +35,8 @@ listing the technical steps to build it, before or after it joins a plan; the
 plan then shows those steps under the item, with the same status everywhere the
 item appears. Work that serves the plan as a whole, such as setup or an install,
 belongs to the plan itself. Link an item to a plan when that plan delivers it;
-leave follow-ups unlinked.
+leave follow-ups unlinked. Activating a plan checks that each open item it
+delivers has at least one task: agents are refused, people are warned.
 
 Two of these are load-bearing in ways that are easy to miss, and they're where
 modeling questions concentrate: **products** and **assets**.

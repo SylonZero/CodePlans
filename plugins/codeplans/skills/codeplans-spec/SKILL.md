@@ -20,6 +20,9 @@ body; a git URL is only provenance.
    and associations. Implement against the current version, and note it.
 3. If the spec is `draft` or `in_review`, tell the user: it may not be agreed
    yet.
+4. Plan the work before coding: for each work item the spec covers, read the
+   code it touches and call `plan_work_item` with the ordered technical steps,
+   at least one. Then link the items to the code plan and `activate_plan`.
 
 ## Writing a new spec
 

@@ -65,6 +65,52 @@ describe('run', () => {
     })
   })
 
+  it('adds a task to a plan or a work item, and plans an item in order', async () => {
+    const handlers = {
+      create_task: (args: Record<string, unknown>) => ({ id: 't1', ...args }),
+      plan_work_item: () => ({ tasks: [{ id: 't1', title: 'Schema' }, { id: 't2', title: 'API and tests' }] }),
+    }
+    expect((await cli(['task', 'add', 'plan1', 'Install', 'redis'], handlers)).calls[0].args).toMatchObject({ codePlanId: 'plan1', title: 'Install redis' })
+    const onItem = (await cli(['task', 'add', '--item', 'w1', 'Add', 'queue'], handlers)).calls[0].args
+    expect(onItem).toMatchObject({ workItemId: 'w1', title: 'Add queue' })
+    expect(onItem).not.toHaveProperty('codePlanId')
+    expect((await cli(['task', 'add', 'plan1'], handlers)).code).toBe(2)
+
+    const planned = await cli(['item', 'plan', 'w1', 'Schema', 'API and tests'], handlers)
+    expect(planned.calls[0]).toEqual({ name: 'plan_work_item', args: { workItemId: 'w1', tasks: [{ title: 'Schema' }, { title: 'API and tests' }] } })
+    expect(planned.out).toMatch(/has 2 tasks[\s\S]*1\. Schema[\s\S]*2\. API and tests/)
+  })
+
+  it('groups a plan\u2019s tasks by work item and shows one item with its tasks', async () => {
+    const task = (id: string, title: string, workItemId: string | null) => ({ id, title, status: 'not_started', priority: 'medium', workItemId })
+    const r = await cli(['plan', 'plan1'], {
+      get_code_plan: () => ({
+        id: 'plan1', title: 'Payouts', status: 'draft', type: 'feature',
+        tasks: [task('t1', 'Provision queue', null), task('t2', 'Retry worker', 'w1')],
+        linkedWorkItems: [
+          { id: 'w1', title: 'Payouts are retried', type: 'feature', status: 'open' },
+          { id: 'w2', title: 'Alert on failure', type: 'feature', status: 'open' },
+          { id: 'w3', title: 'Old idea', type: 'feature', status: 'wont_do' },
+        ],
+      }),
+    })
+    const tasks = r.out.slice(r.out.indexOf('Tasks ('), r.out.indexOf('Work items'))
+    expect(tasks).toMatch(/Provision queue[\s\S]*Payouts are retried[\s\S]*Retry worker[\s\S]*Alert on failure not planned yet/)
+    expect(tasks).not.toContain('Old idea')
+
+    const shown = await cli(['item', 'w1'], { get_work_item: () => ({ id: 'w1', title: 'Payouts are retried', status: 'open', type: 'feature', severity: 'high', tasks: [task('t2', 'Retry worker', 'w1')], linkedPlans: [{ id: 'plan1', title: 'Payouts', status: 'draft' }] }) })
+    expect(shown.out).toMatch(/Tasks \(0\/1 done\)[\s\S]*Retry worker[\s\S]*Plans[\s\S]*Payouts/)
+  })
+
+  it('passes the activation override only when asked', async () => {
+    const handlers = { activate_plan: (args: Record<string, unknown>) => (args.allowUnplannedWorkItems ? { id: 'plan1', title: 'P' } : { error: 'Not activated: "Export" has no tasks yet' }) }
+    const refused = await cli(['plan', 'activate', 'plan1'], handlers)
+    expect(refused.code).toBe(1)
+    expect(refused.err).toContain('no tasks yet')
+    expect(refused.calls[0].args).toEqual({ id: 'plan1' })
+    expect((await cli(['plan', 'activate', 'plan1', '--allow-unplanned'], handlers)).code).toBe(0)
+  })
+
   it('turns a tool error into exit 1 on stderr', async () => {
     const r = await cli(['task', 'start', 't1'], { update_task_status: () => { throw new Error('This plan needs an approved review before work starts.') } })
     expect(r.code).toBe(1)

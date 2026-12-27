@@ -73,6 +73,7 @@ import { getAssetOptions, getAssetDetail } from '@/lib/db/queries'
 import { completePlan, shipRelease, type CloseOutResult } from '@/lib/db/close-out'
 import { search, SEARCH_TYPES } from '@/lib/db/search'
 import { taskOwner } from '@/lib/db/plan-tasks'
+import { unplannedWorkItems } from '@/lib/task-groups'
 import { resolveAssigneeEmail } from '@/lib/mcp/users'
 import { paginate, compactWorkItem, compactSpec, DEFAULT_LIMIT, MAX_LIMIT } from '@/lib/mcp/list-shape'
 import { TRIAGE_STATES, DECLINE_REASONS, IntakeError, importExternalWorkItems, triageWorkItem } from '@/lib/db/intake'
@@ -104,6 +105,13 @@ function closeOutResult(c: CloseOutResult) {
 /** A work item's task without what the item around it already says. */
 function taskRow({ workItemId: _item, workItemTitle: _title, codePlanId: _plan, planId: _planId, planTitle: _planTitle, planStatus: _planStatus, ...task }: TaskWithContext) {
   return task
+}
+
+/** Said when work on an item is set up or started before it has any tasks. */
+async function planningHint(workItemId: string, userId: string): Promise<{ planningHint?: string }> {
+  const item = await getWorkItem(workItemId, userId)
+  if (!item || item.taskCount > 0 || ['resolved', 'wont_do'].includes(item.status)) return {}
+  return { planningHint: `"${item.title}" has no tasks yet. Before working on it, break it into the technical steps to build it, at least one: plan_work_item, workItemId ${item.id}.` }
 }
 
 /** Guard: the key's user must be able to see the product. */
@@ -641,7 +649,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
     // ── Product & asset management ─────────────────────────────────────────
     tool(
       'get_modeling_guide',
-      'How to break a codebase (especially a monorepo) into CodePlans products, assets, and dependency edges. Read this before bulk-creating assets.',
+      'How to break a codebase (especially a monorepo) into CodePlans products, assets, and dependency edges, and how to plan a work item as tasks before working on it. Read this before bulk-creating assets or planning work.',
       {},
       async () => json({
         boundaries: {
@@ -669,6 +677,18 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
           'Never record a decision the person has not stated for that item. Every decision you record is stored and shown as recorded through an agent, with this key.',
         ],
         product: 'A planning boundary, not a repo boundary. One product can span repos; a monorepo can host several products. Shared platform libraries serving multiple products go in a dedicated Platform product — cross-product dependency edges and impact analysis work.',
+        planning: {
+          rule: 'A work item says WHAT is wanted. Its tasks say HOW: the technical steps to build it, in order. Plan every item as at least one task before working on it.',
+          flow: [
+            'File or find the work item (create_work_item, list_work_items, get_work_item).',
+            'Read the code it touches, then plan it: plan_work_item with the ordered steps. This works before the item is in any code plan.',
+            'Link it to the code plan that delivers it (link_work_item_to_plan, or workItemIds on create_code_plan). Its tasks show in that plan. Leave follow-ups the plan will not deliver unlinked.',
+            'Add work that serves the whole plan (setup, installs, a release step) with create_task and codePlanId.',
+            'activate_plan. It refuses while an open linked item has no tasks.',
+            'Work the tasks in order with update_task_status. Starting the first one moves the item to in_progress. Resolve the item yourself once its tasks are done and it is delivered.',
+          ],
+          goodTasks: 'One concrete change each, small enough to finish and check in one go, named after what changes ("Add position column and backfill"), with details in the description. Include tests and docs. Do not create a task that only repeats the item title, unless the item really is one step.',
+        },
         assetTest: 'Model something as an asset only if: (a) code plans will target it, (b) tech debt will be registered against it, or (c) it must appear in blast-radius reports. Assets are coordination units, not folders.',
         tiers: [
           'Apps: always their own asset (repoPath: apps/<name> in monorepos).',
@@ -990,11 +1010,19 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'activate_plan',
-      'Move a draft code plan to active.',
-      { id: z.string() },
-      async ({ id }, extra) => {
+      'Move a draft code plan to active, so work can start. Every open work item linked to it must be planned as at least one task first (plan_work_item): otherwise this refuses and lists the unplanned items. Unlink an item this plan will not deliver. Set allowUnplannedWorkItems only when the person has said to go ahead without a breakdown.',
+      { id: z.string(), allowUnplannedWorkItems: z.boolean().default(false) },
+      async ({ id, allowUnplannedWorkItems }, extra) => {
         await requireWriteTo(extra, { codePlanId: id })
-        if (!(await getCodePlan(id, uid(extra)))) return json({ error: 'Plan not found or not accessible' })
+        const plan = await getCodePlan(id, uid(extra))
+        if (!plan) return json({ error: 'Plan not found or not accessible' })
+        const unplanned = plan.status === 'active' || allowUnplannedWorkItems ? [] : unplannedWorkItems(plan.workItemGroups, plan.tasks)
+        if (unplanned.length) {
+          return json({
+            error: `Not activated: ${unplanned.length === 1 ? 'a linked work item has' : `${unplanned.length} linked work items have`} no tasks yet (${unplanned.map((i) => `"${i.title}"`).join(', ')}). Break each one into the technical steps to build it with plan_work_item, at least one task, then activate. Unlink any this plan will not deliver.`,
+            unplannedWorkItems: unplanned.map(({ id, title, type, status }) => ({ id, title, type, status })),
+          })
+        }
         return json(await updateCodePlan(id, { status: 'active' }, { id: uid(extra), kind: 'agent' }))
       },
     )
@@ -1105,7 +1133,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
     // ── Write tools ────────────────────────────────────────────────────────
     tool(
       'create_work_item',
-      'File a work item (e.g. tech debt discovered while coding). Severity defaults to medium. For an outside report (a GitHub issue you can only read, a forum post, a support ticket) pass externalKey/externalUrl: the item is marked external and untriaged. To bring in many reports at once, use import_work_items.',
+      'File a work item (e.g. tech debt discovered while coding). Severity defaults to medium. An item can wait in the backlog without tasks; plan it as tasks (plan_work_item) before anyone works on it. For an outside report (a GitHub issue you can only read, a forum post, a support ticket) pass externalKey/externalUrl: the item is marked external and untriaged. To bring in many reports at once, use import_work_items.',
       {
         ...externalRefSchema,
         productId: z.string(),
@@ -1193,13 +1221,14 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'update_work_item_status',
-      'Set a native work item status. Mirrored items must be changed in their external tracker.',
+      'Set a native work item status. Before moving an item to in_progress, plan it as tasks (plan_work_item); starting its first task then moves it there for you. Mirrored items must be changed in their external tracker.',
       { id: z.string(), status: z.enum(['open', 'planned', 'in_progress', 'resolved', 'wont_do']) },
       async ({ id, status }, extra) => {
         await requireWriteTo(extra, { workItemId: id })
         if (AUTHOR_REFUSED_WORK_ITEM_STATUSES.has(status)) refuseAuthorMode('update_work_item_status', extra, `set a work item to ${status}`)
         const item = await updateWorkItemStatus(id, status, { id: uid(extra), kind: 'agent' })
-        return json(item ?? { error: 'Not found, or mirrored from an external tracker — change it there.' })
+        if (!item) return json({ error: 'Not found, or mirrored from an external tracker — change it there.' })
+        return json({ ...item, ...(status === 'in_progress' ? await planningHint(id, uid(extra)) : {}) })
       },
     )
 
@@ -1230,17 +1259,18 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'link_work_item_to_plan',
-      'Link a work item to a code plan that delivers it (many-to-many). The item\'s tasks then show in the plan\'s task list and count toward its progress, so leave follow-ups the plan won\'t deliver unlinked.',
+      'Link a work item to a code plan that delivers it (many-to-many). The item\'s tasks then show in the plan\'s task list and count toward its progress, so leave follow-ups the plan won\'t deliver unlinked. Plan the item as at least one task (plan_work_item) before work on it starts; the plan can\'t be activated until it is.',
       { workItemId: z.string(), codePlanId: z.string() },
       async ({ workItemId, codePlanId }, extra) => {
         await requireWriteTo(extra, { workItemId }, { codePlanId })
-        return json(await linkWorkItemToPlan(workItemId, codePlanId, { id: uid(extra), kind: 'agent' }))
+        const link = await linkWorkItemToPlan(workItemId, codePlanId, { id: uid(extra), kind: 'agent' })
+        return json({ ...link, ...(await planningHint(workItemId, uid(extra))) })
       },
     )
 
     tool(
       'create_code_plan',
-      'Create a draft code plan, optionally targeting assets and linking work items.',
+      'Create a draft code plan, optionally targeting assets and linking the work items it delivers. Before activating it, break each linked item into tasks with plan_work_item; use create_task with codePlanId for work that belongs to the plan itself (setup, installs, migrations).',
       {
         productId: z.string(),
         title: z.string(),
@@ -1263,7 +1293,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'plan_work_item',
-      'Break a work item into tasks: the technical steps to build it, in the order to do them. Works before the item is in any code plan; once it is linked to one, the tasks show there. A title the item already has keeps that task, and new tasks go after the one listed before them, so it is safe to call again with a longer list. Returns all the item\'s tasks in order.',
+      'Break a work item into tasks: the technical steps to build it, in the order to do them. Do this before working on an item, with at least one task even when it is small. Read the code first so each task names a concrete change (a migration, an endpoint, a component, its tests) rather than restating the item. Works before the item is in any code plan; once it is linked to one, the tasks show there. A title the item already has keeps that task, and new tasks go after the one listed before them, so it is safe to call again with a longer list. Returns all the item\'s tasks in order.',
       {
         workItemId: z.string(),
         tasks: z.array(z.object({

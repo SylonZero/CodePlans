@@ -141,7 +141,10 @@ Imported git URLs are provenance; never replace native edits on a capture rerun.
 Specs created with `sourceType: git_import` start in review for a person to
 check; only a title or body edit creates a new version.
 
-**Before starting a work item** — break it into tasks. `get_work_item` returns
+**Before starting a work item** — break it into tasks, at least one even for a
+small item. `activate_plan` refuses while an open linked item has none, and
+lists the items to plan; `allowUnplannedWorkItems` overrides it when the person
+asks for that. The app warns and lets you continue. `get_work_item` returns
 the item with its tasks in order; `plan_work_item` adds an ordered list of
 technical steps in one call, whether or not the item is in a plan yet. Once the
 item is linked to a plan, `get_code_plan` lists those tasks with the plan's own.

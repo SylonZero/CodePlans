@@ -16,15 +16,17 @@ type MyWork = {
 type Asset = { id: string; name: string; type: string; layer?: string | null; health: string; openDebtCount?: number; owners?: { name: string }[] }
 type Product = ProductRow & { description?: string; assets: Asset[]; dependencies: { sourceAssetName: string; targetAssetName: string; dependencyType: string }[] }
 type Plan = { id: string; title: string; status: string; type: string; productName?: string; taskCount?: number; completedTaskCount?: number; revision?: number; updatedAt?: string }
-type Task = { id: string; title: string; status: string; priority: string; assigneeId?: string | null }
+type Task = { id: string; title: string; status: string; priority: string; assigneeId?: string | null; assigneeName?: string | null; workItemId?: string | null }
 type PlanDetail = Plan & {
   description?: string
   tasks?: Task[]
   assignees?: { id: string; name: string }[]
   planAssets?: { assetName: string; branch?: string | null; prUrl?: string | null; prStatus?: string | null }[]
-  linkedWorkItems?: { id: string; title: string; type: string; status: string }[]
+  linkedWorkItems?: LinkedItem[]
 }
-type WorkItem = { id: string; title: string; type: string; severity: string; status: string; asset?: string | null; area?: string | null; product?: string; owner?: string | null; updatedAt?: string }
+type LinkedItem = { id: string; title: string; type: string; status: string }
+type WorkItem = { id: string; title: string; type: string; severity: string; status: string; asset?: string | null; area?: string | null; product?: string; owner?: string | null; updatedAt?: string; taskCount?: number; completedTaskCount?: number }
+type WorkItemDetail = LinkedItem & { description?: string; severity: string; productName?: string; assetName?: string | null; linkedPlans?: { id: string; title: string; status: string }[]; tasks: Task[] }
 
 const TASK_MARK: Record<string, string> = { not_started: '○', in_progress: '◐', done: '●' }
 
@@ -178,9 +180,13 @@ export const plans: Command = {
   },
 }
 
+function printTasks(out: Parameters<typeof paint>[0] & { print: (line?: string) => void }, tasks: Task[], names: Map<string, string>, indent = '  ') {
+  for (const line of table(tasks.map((t) => [`${indent}${TASK_MARK[t.status] ?? '·'}`, truncate(t.title, 60), t.priority, t.assigneeName ?? names.get(t.assigneeId ?? '') ?? '', paint(out, 'dim', t.id)]))) out.print(line)
+}
+
 export const plan: Command = {
   name: 'plan',
-  summary: "A plan's tasks, assets and PRs, and the work items it addresses",
+  summary: "A plan's tasks (grouped by work item), assets and PRs, and the work items it addresses",
   usage: 'codeplans plan <planId>',
   minArgs: 1,
   async run(ctx, [id]) {
@@ -194,14 +200,21 @@ export const plan: Command = {
     out.print(paint(out, 'bold', `Tasks (${tasks.filter((t) => t.status === 'done').length}/${tasks.length} done)`))
     if (!tasks.length) out.print(paint(out, 'dim', '  No tasks yet. Add one: codeplans task add <planId> "<title>"'))
     const names = new Map((p.assignees ?? []).map((a) => [a.id, a.name]))
-    for (const line of table(tasks.map((t) => [`  ${TASK_MARK[t.status] ?? '·'}`, truncate(t.title, 60), t.priority, (t.assigneeId && names.get(t.assigneeId)) || '', paint(out, 'dim', t.id)]))) out.print(line)
+    // The plan's own tasks, then each work item's under its title.
+    const items = p.linkedWorkItems ?? []
+    const known = new Set(items.map((w) => w.id))
+    printTasks(out, tasks.filter((t) => !t.workItemId || !known.has(t.workItemId)), names)
+    for (const item of items) {
+      const own = tasks.filter((t) => t.workItemId === item.id)
+      if (own.length) { out.print(`  ${item.title}`); printTasks(out, own, names, '    ') }
+      else if (!['resolved', 'wont_do'].includes(item.status)) out.print(`  ${item.title} ${paint(out, 'yellow', 'not planned yet')} ${paint(out, 'dim', `codeplans item plan ${item.id} "<step>"…`)}`)
+    }
     const assets = p.planAssets ?? []
     if (assets.length) {
       out.print()
       out.print(paint(out, 'bold', 'Assets'))
       for (const line of table(assets.map((a) => [`  ${a.assetName}`, a.branch ?? '', a.prStatus && a.prStatus !== 'none' ? a.prStatus : '', a.prUrl ?? '']))) out.print(line)
     }
-    const items = p.linkedWorkItems ?? []
     if (items.length) {
       out.print()
       out.print(paint(out, 'bold', 'Work items'))
@@ -242,9 +255,33 @@ export const items: Command = {
     if (!res.items.length) return ctx.out.print('No work items match.')
     for (const line of table(res.items.map((w) => [
       w.id, truncate(w.title, 50), w.type.replace('_', ' '), severityLabel(ctx.out, w.severity), w.status.replace('_', ' '),
+      w.taskCount ? `${w.completedTaskCount ?? 0}/${w.taskCount}` : '-',
       [w.asset, w.area].filter(Boolean).join(' · '), w.owner ?? '', ago(w.updatedAt),
-    ]), ['ID', 'TITLE', 'TYPE', 'SEVERITY', 'STATUS', 'ASSET / AREA', 'OWNER', 'UPDATED'], ctx.out)) ctx.out.print(line)
+    ]), ['ID', 'TITLE', 'TYPE', 'SEVERITY', 'STATUS', 'TASKS', 'ASSET / AREA', 'OWNER', 'UPDATED'], ctx.out)) ctx.out.print(line)
     if (res.nextCursor) ctx.out.print(paint(ctx.out, 'dim', `Showing ${res.items.length} of ${res.total}. Narrow with filters, raise --limit (up to 200), or get the next page with --cursor ${res.nextCursor}.`))
+  },
+}
+
+export const item: Command = {
+  name: 'item',
+  summary: 'One work item, with its tasks in order and the plans that deliver it',
+  usage: 'codeplans item <workItemId>',
+  minArgs: 1,
+  async run(ctx, [id]) {
+    const w = await ctx.client().call<WorkItemDetail>('get_work_item', { id })
+    if (ctx.out.json) return printJson(ctx.out, w)
+    const { out } = ctx
+    out.print(`${paint(out, 'bold', w.title)} ${paint(out, 'dim', ['', w.status.replace('_', ' '), w.type.replace('_', ' '), w.severity, w.assetName, w.productName].filter((x) => x != null).join(' · ').trim())}`)
+    if (w.description) { out.print(); out.print(truncate(w.description.replace(/\s+/g, ' '), 300)) }
+    out.print()
+    out.print(paint(out, 'bold', `Tasks (${w.tasks.filter((t) => t.status === 'done').length}/${w.tasks.length} done)`))
+    if (!w.tasks.length) out.print(paint(out, 'dim', `  Not planned yet. Break it into steps: codeplans item plan ${w.id} "<step>"…`))
+    printTasks(out, w.tasks, new Map())
+    if (w.linkedPlans?.length) {
+      out.print()
+      out.print(paint(out, 'bold', 'Plans'))
+      for (const line of table(w.linkedPlans.map((p) => [`  ${p.title}`, p.status, paint(out, 'dim', p.id)]))) out.print(line)
+    }
   },
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupPlanTasks, placeAfter } from '@/lib/task-groups'
+import { groupPlanTasks, placeAfter, unplannedWorkItems } from '@/lib/task-groups'
 
 const task = (id: string, workItemId: string | null, status = 'not_started') => ({ id, workItemId, status })
 const item = (id: string, status = 'open') => ({ id, status })
@@ -26,5 +26,13 @@ describe('placeAfter', () => {
     expect(placeAfter(['a', 'b', 'c'], 'a', 'c')).toEqual(['b', 'c', 'a'])
     expect(placeAfter(['a', 'b', 'c'], 'c', 'a')).toEqual(['a', 'c', 'b'])
     expect(placeAfter(['a', 'b', 'c'], 'c', null)).toEqual(['c', 'a', 'b'])
+  })
+})
+
+describe('unplannedWorkItems', () => {
+  it('lists open items without tasks, and ignores closed items and the plan\'s own tasks', () => {
+    const items = [{ id: 'planned', status: 'open' }, { id: 'bare', status: 'in_progress' }, { id: 'done', status: 'resolved' }, { id: 'dropped', status: 'wont_do' }]
+    expect(unplannedWorkItems(items, [{ workItemId: 'planned' }, { workItemId: null }])).toEqual([items[1]])
+    expect(unplannedWorkItems([], [])).toEqual([])
   })
 })

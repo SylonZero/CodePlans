@@ -49,6 +49,7 @@ import type { TeamMember } from '@/lib/types'
 import { ActivationNotice, type ApprovalNeeds } from '@/components/activation-notice'
 import type { OpenLinkedWorkItem } from '@/lib/db/close-out'
 import { CloseOutWorkItems, defaultCloseOutSelection } from '@/components/close-out-work-items'
+import { unplannedWorkItems } from '@/lib/task-groups'
 
 const PLAN_TYPES = [
   { value: 'feature', label: 'Feature' },
@@ -98,14 +99,17 @@ export function PlanStatusButtons({ plan, activation = null, openWorkItems = [] 
     const res = await activatePlanAction(plan.id)
     if (res?.error) { setError(res.error); toast.error(res.error) }
   })
+  const unplanned = unplannedWorkItems(plan.workItemGroups, plan.tasks)
+  const [confirmUnplanned, setConfirmUnplanned] = useState(false)
   const blocked = plan.status === 'draft' && !!activation && !activation.allowed
   const needsConfirm = plan.status === 'draft' && !blocked && !!activation?.warning
+  const startActivate = () => (needsConfirm ? window.dispatchEvent(new CustomEvent('plan-activation:confirm')) : activate())
 
   return (
     <>
       {plan.status === 'draft' && (
-        <Button disabled={isPending || blocked} onClick={() => (needsConfirm ? window.dispatchEvent(new CustomEvent('plan-activation:confirm')) : activate())}>
-          {isPending ? 'Activating…' : needsConfirm ? 'Activate Plan…' : 'Activate Plan'}
+        <Button disabled={isPending || blocked} onClick={() => (unplanned.length > 0 ? setConfirmUnplanned(true) : startActivate())}>
+          {isPending ? 'Activating…' : needsConfirm || unplanned.length > 0 ? 'Activate Plan…' : 'Activate Plan'}
         </Button>
       )}
       {plan.status === 'active' && (
@@ -117,6 +121,26 @@ export function PlanStatusButtons({ plan, activation = null, openWorkItems = [] 
           {isPending ? 'Completing…' : openWorkItems.length > 0 ? 'Mark Complete…' : 'Mark Complete'}
         </Button>
       )}
+      <Dialog open={confirmUnplanned} onOpenChange={setConfirmUnplanned}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {unplanned.length === 1 ? 'A work item has no tasks yet' : `${unplanned.length} work items have no tasks yet`}
+            </DialogTitle>
+            <DialogDescription>
+              Break each one into the steps to build it on the Tasks tab, so the plan shows what is left to do.
+              You can also activate now and add them later.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-60 list-disc space-y-1 overflow-y-auto pl-5 text-sm">
+            {unplanned.map((item) => <li key={item.id}>{item.title}</li>)}
+          </ul>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmUnplanned(false)}>Cancel</Button>
+            <Button onClick={() => { setConfirmUnplanned(false); startActivate() }}>Activate anyway</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={confirmComplete} onOpenChange={setConfirmComplete}>
         <DialogContent>
           <DialogHeader>

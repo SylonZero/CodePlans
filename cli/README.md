@@ -12,11 +12,13 @@ codeplans me
 codeplans products                       # products with counts
 codeplans plans --status active          # plans with progress
 codeplans items --product web --type bug # work items
+codeplans item <itemId>                  # one work item and its tasks
 codeplans search billing retry           # search everything
 codeplans review queue                   # reviews waiting on you, ranked
 codeplans review decide <reviewId> approved --version 3
 codeplans plan create --product web --title "Retry payouts" --asset "Payments API"
-codeplans task add <planId> "Add retry queue" --priority high
+codeplans item plan <itemId> "Add retry queue" "Alert on failures"
+codeplans task add <planId> "Provision the queue" --priority high
 codeplans apply workspace.json --dry-run # set up products, assets, dependencies, people
 codeplans call <any MCP tool> --arg key=value
 ```

@@ -2,6 +2,7 @@ import { beforeAll, beforeEach, afterEach, describe, expect, it } from 'vitest'
 import { NextRequest } from 'next/server'
 import { runMigrations, seedFixtures, clearTables, F } from '@/tests/helpers/db'
 import { createApiKey } from '@/lib/mcp/auth'
+import { TOOLSET_INSTRUCTIONS } from '@/lib/mcp/toolsets'
 import { POST } from '@/app/api/mcp/[transport]/route'
 
 // Planning a work item as tasks through the real MCP handler: before it is in a
@@ -96,6 +97,51 @@ describe('work item tasks over MCP', () => {
     expect((await run('update_task_status', { id: tasks[1].id, status: 'done' })).workItemHint).toContain(itemId)
     expect((await run('get_work_item', { id: itemId })).status).toBe('in_progress')
     expect(await run('delete_work_item', { id: itemId })).toMatchObject({ deleted: true, deletedTaskCount: 2 })
+  })
+
+  it('refuses to activate a plan while an open linked item has no tasks', async () => {
+    const closed = await run('create_work_item', { productId: F.productShared, title: 'Dropped', type: 'feature' })
+    await run('update_work_item_status', { id: closed.id, status: 'wont_do' })
+    const plan = await run('create_code_plan', { productId: F.productShared, title: 'Plan', type: 'feature', workItemIds: [itemId, closed.id] })
+    await run('create_task', { codePlanId: plan.id, title: 'Install' })
+
+    const refused = JSON.parse((await call('activate_plan', { id: plan.id }, token)).text)
+    expect(refused.error).toContain('plan_work_item')
+    expect(refused.unplannedWorkItems).toEqual([{ id: itemId, title: 'Export', type: 'feature', status: 'open' }])
+    expect((await run('get_code_plan', { id: plan.id })).status).toBe('draft')
+
+    await run('plan_work_item', { workItemId: itemId, tasks: [{ title: 'Build' }] })
+    expect((await run('activate_plan', { id: plan.id })).status).toBe('active')
+
+    // Already active: linking an unplanned item later does not turn a repeat call into an error.
+    const late = await run('create_work_item', { productId: F.productShared, title: 'Late', type: 'bug' })
+    await run('link_work_item_to_plan', { workItemId: late.id, codePlanId: plan.id })
+    expect((await run('activate_plan', { id: plan.id })).status).toBe('active')
+  })
+
+  it('activates without a breakdown when told to, and with no linked items', async () => {
+    const plan = await run('create_code_plan', { productId: F.productShared, title: 'Plan', type: 'feature', workItemIds: [itemId] })
+    expect((await run('activate_plan', { id: plan.id, allowUnplannedWorkItems: true })).status).toBe('active')
+    const empty = await run('create_code_plan', { productId: F.productShared, title: 'Chores', type: 'improvement' })
+    expect((await run('activate_plan', { id: empty.id })).status).toBe('active')
+  })
+
+  it('asks for a breakdown when an unplanned item is linked or started', async () => {
+    const plan = await run('create_code_plan', { productId: F.productShared, title: 'Plan', type: 'feature' })
+    expect((await run('link_work_item_to_plan', { workItemId: itemId, codePlanId: plan.id })).planningHint).toContain(itemId)
+    expect((await run('update_work_item_status', { id: itemId, status: 'planned' })).planningHint).toBeUndefined()
+    expect((await run('update_work_item_status', { id: itemId, status: 'in_progress' })).planningHint).toContain('plan_work_item')
+    await run('plan_work_item', { workItemId: itemId, tasks: [{ title: 'Build' }] })
+    expect((await run('link_work_item_to_plan', { workItemId: itemId, codePlanId: plan.id })).planningHint).toBeUndefined()
+  })
+
+  it('teaches the flow in the modeling guide and the server instructions', async () => {
+    const { planning } = await run('get_modeling_guide', {})
+    expect(planning.rule).toContain('at least one task')
+    expect(planning.flow.join(' ')).toMatch(/plan_work_item.*link_work_item_to_plan.*activate_plan.*update_task_status/)
+    expect(TOOLSET_INSTRUCTIONS.full).toContain('plan_work_item')
+    // The voice toolset cannot call it, so it is not told to.
+    expect(TOOLSET_INSTRUCTIONS.voice).not.toContain('plan_work_item')
   })
 
   it('refuses a task with no owner or two', async () => {

@@ -34,12 +34,12 @@ this guide). Existing legacy records should be migrated with the
 
 | Docs pattern | CodePlans record |
 |---|---|
-| `docs/codeplans/<domain>/*.md` (active) | Code plan targeting the domain's asset(s); ✅ sections → done tasks, unchecked → open tasks |
+| `docs/codeplans/<domain>/*.md` (active) | Code plan targeting the domain's asset(s); ✅ sections → done tasks, unchecked → open tasks. Steps that build a linked work item go on the item, the rest on the plan |
 | `.../completed/*.md` | Skipped by default (ask for historical backfill) |
 | `docs/remediation-backlog/*.md` | `tech_debt` work items (Status: Parked → open), `area` from module path |
 | `code-notes.md` idea lists | Open, unlinked `enhancement` items |
-| `docs/draft-specs/*.md` | Open `feature` work items (pure demand; unlinked until a plan picks them up; no tasks) |
-| Partially implemented specs | One item per unshipped section, planned/in_progress, linked to its plan |
+| `docs/draft-specs/*.md` | Open `feature` work items (pure demand; unlinked until a plan picks them up; tasks only when the spec already lists implementation steps) |
+| Partially implemented specs | One item per unshipped section, planned/in_progress, linked to its plan, with at least one task |
 | Fully implemented `docs/specs/` | Native specs linked to delivered plans/items and assets; graduate only confirmed deliveries |
 | `docs/adr/`, `docs/releases/` | Skipped |
 
