@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { db } from './index'
-import { assetCapabilities, codePlans, reviewParticipants, reviews, specLinks, specRevisions, specs, tasks } from './schema'
+import { planTaskRows } from './plan-tasks'
+import { assetCapabilities, codePlans, reviewParticipants, reviews, specLinks, specRevisions, specs } from './schema'
 import type { ReviewState, ReviewSubjectType } from './schema.sqlite'
 import type { NotificationInput } from './notifications'
 
@@ -190,7 +191,7 @@ export async function specDeliveries(specIds: string[]): Promise<Map<string, Spe
   const planIds = [...new Set(links.map((l) => l.targetId))]
   const [plans, started, pins] = await Promise.all([
     db.select({ id: codePlans.id, status: codePlans.status }).from(codePlans).where(inArray(codePlans.id, planIds)),
-    db.select({ planId: tasks.codePlanId }).from(tasks).where(and(inArray(tasks.codePlanId, planIds), inArray(tasks.status, ['in_progress', 'done']))),
+    planTaskRows(planIds, ['in_progress', 'done']),
     db.select({ specId: assetCapabilities.sourceSpecId, planId: assetCapabilities.originCodePlanId, version: assetCapabilities.sourceSpecVersion }).from(assetCapabilities)
       .where(and(inArray(assetCapabilities.sourceSpecId, specIds), isNotNull(assetCapabilities.sourceSpecVersion))),
   ])

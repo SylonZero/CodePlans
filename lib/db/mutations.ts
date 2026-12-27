@@ -3,7 +3,9 @@ import { db } from './index'
 import { requireSpec, reviseSpec, specAssetAnchors, refreshSpecAssetLinks, auditSpec } from './specs'
 import { logAudit } from './audit'
 import { bumpPlanRevision, decisionIsCurrent, lastApprovedVersion, onSubjectRevised, subjectVersion } from './review-state'
-import { assertActivationAllowed } from './workflow'
+import { assertActivationAllowed, assertTaskCanStart } from './workflow'
+import { ownedBy, taskOwner, type TaskOwner } from './plan-tasks'
+import { placeTask, renumber, sortTasks } from '@/lib/task-order'
 import { ForbiddenError, canEditProduct, productIdFor } from './authz'
 import { externalRefColumns, IntakeError, type ExternalRef } from './intake'
 import { assertIntegrationScopeCanChange, integrationScopeChanged, IntegrationScopeChangeError, jiraSyncSnapshot, type IntegrationRow } from './integration-scope'
@@ -424,7 +426,9 @@ export async function deleteCodePlan(id: string, actorId: string) {
 // ---------------------------------------------------------------------------
 
 type CreateTaskData = {
-  codePlanId: string
+  /** The owner: exactly one of codePlanId and workItemId. */
+  codePlanId?: string
+  workItemId?: string
   assetId?: string
   title: string
   description: string
@@ -436,19 +440,46 @@ type CreateTaskData = {
   estimatedEffort?: number
 }
 
-export async function createTask(data: CreateTaskData, actor?: ArtifactActor) {
-  // Idempotent by (plan, title) so agent re-runs can't duplicate tasks.
-  const existing = await db.query.tasks.findFirst({
-    where: and(eq(tasks.codePlanId, data.codePlanId), eq(tasks.title, data.title)),
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/** An owner's tasks in display order. */
+async function taskGroup(tx: Tx, owner: TaskOwner) {
+  return sortTasks(await tx
+    .select({ id: tasks.id, title: tasks.title, createdAt: tasks.createdAt, position: tasks.position })
+    .from(tasks).where(ownedBy(owner)))
+}
+
+// Reordering leaves updatedAt alone: velocity counts a done task in the week
+// it was last updated.
+async function storePositions(tx: Tx, positions: { id: string; position: number }[]) {
+  for (const { id, position } of positions) await tx.update(tasks).set({ position }).where(eq(tasks.id, id))
+}
+
+/** Makes room in the owner's list and returns the position to store. `after`: a task id, null for first, undefined for last. */
+async function takePlace(tx: Tx, owner: TaskOwner, after: string | null | undefined, taskId?: string) {
+  const { position, renumbered } = placeTask((await taskGroup(tx, owner)).filter((t) => t.id !== taskId), after)
+  await storePositions(tx, renumbered)
+  return position
+}
+
+/** Adds a task to the end of its owner's list, or after `afterTaskId` (null: first). */
+export async function createTask({ afterTaskId, ...data }: CreateTaskData & { afterTaskId?: string | null }, actor?: ArtifactActor) {
+  const owner = taskOwner(data)
+  const { task, created } = await db.transaction(async (tx) => {
+    // Idempotent by (owner, title) so agent re-runs can't duplicate tasks.
+    const existing = await tx.query.tasks.findFirst({ where: and(ownedBy(owner), eq(tasks.title, data.title)) })
+    if (existing) return { task: existing, created: false }
+    const position = await takePlace(tx, owner, afterTaskId)
+    const [task] = await tx.insert(tasks).values({ ...data, position, ...createdBy(actor) }).returning()
+    return { task, created: true }
   })
-  if (existing) return existing
-  const [task] = await db.insert(tasks).values({ ...data, ...createdBy(actor) }).returning()
+  if (!created) return task
   await logAudit({ entityType: 'task', entityId: task.id, event: 'created', actor, payload: { title: task.title } })
   if (task.assigneeId) await logAudit({ entityType: 'task', entityId: task.id, event: 'assigned', actor, payload: { title: task.title, assigneeId: task.assigneeId } })
   return task
 }
 
-type UpdateTaskData = Partial<Omit<CreateTaskData, 'codePlanId' | 'assigneeId'> & {
+type UpdateTaskData = Partial<Omit<CreateTaskData, 'codePlanId' | 'workItemId' | 'assigneeId'> & {
   status: 'not_started' | 'in_progress' | 'done'
   actualEffort: number
   percentComplete: number
@@ -472,7 +503,7 @@ export async function updateTask(id: string, data: UpdateTaskData, actor?: Artif
         }
       : data
   if (actor && patch.status && patch.status !== 'not_started' && existing.status === 'not_started') {
-    await assertActivationAllowed({ subjectType: 'code_plan', subjectId: existing.codePlanId, transition: 'start_task', taskId: id, actor })
+    await assertTaskCanStart(existing, actor)
   }
 
   const [task] = await db
@@ -494,7 +525,7 @@ export async function updateTaskStatus(id: string, status: 'not_started' | 'in_p
   if (existing.source !== 'native') return null
   // Starting work is an activation: an extension may require the plan to be approved first.
   if (actor && status !== 'not_started' && existing.status === 'not_started') {
-    await assertActivationAllowed({ subjectType: 'code_plan', subjectId: existing.codePlanId, transition: 'start_task', taskId: id, actor })
+    await assertTaskCanStart(existing, actor)
   }
 
   const [task] = await db
@@ -514,28 +545,83 @@ export async function updateTaskStatus(id: string, status: 'not_started' | 'in_p
   return task ?? null
 }
 
-/** Re-home a task on another plan (e.g. deferred to a later iteration). */
-export async function moveTaskToPlan(id: string, codePlanId: string, actor?: ArtifactActor) {
+/**
+ * Give a task another owner: a plan (e.g. deferred to a later iteration) or a
+ * work item (it turns out to be a step of building that item). It goes to the
+ * end of the new list.
+ */
+export async function moveTask(id: string, owner: TaskOwner, actor?: ArtifactActor) {
   const existing = await db.query.tasks.findFirst({ where: eq(tasks.id, id) })
-  // Started work moving onto another plan counts as starting it there.
-  if (actor && existing && existing.codePlanId !== codePlanId && existing.status !== 'not_started') {
-    await assertActivationAllowed({ subjectType: 'code_plan', subjectId: codePlanId, transition: 'start_task', taskId: id, actor })
+  if (!existing) return null
+  const target = { codePlanId: null, workItemId: null, ...owner }
+  if (existing.codePlanId === target.codePlanId && existing.workItemId === target.workItemId) return existing
+  if (target.workItemId && existing.source !== 'native') {
+    throw new Error('A task mirrored from a tracker stays on its code plan.')
   }
-  const [task] = await db
-    .update(tasks)
-    .set({ codePlanId, ...editedBy(actor), updatedAt: new Date() })
-    .where(eq(tasks.id, id))
-    .returning()
-  if (task) await logAudit({ entityType: 'task', entityId: task.id, event: 'moved', actor, payload: { title: task.title, codePlanId } })
+  // Started work moving to another owner counts as starting it there.
+  if (actor && existing.status !== 'not_started') await assertTaskCanStart({ id, ...target }, actor)
+  const task = await db.transaction(async (tx) => {
+    const position = await takePlace(tx, owner, undefined, id)
+    const [moved] = await tx
+      .update(tasks)
+      .set({ ...target, position, ...editedBy(actor), updatedAt: new Date() })
+      .where(eq(tasks.id, id))
+      .returning()
+    return moved
+  })
+  if (task) await logAudit({ entityType: 'task', entityId: task.id, event: 'moved', actor, payload: { title: task.title, ...owner } })
   return task ?? null
+}
+
+export const moveTaskToPlan = (id: string, codePlanId: string, actor?: ArtifactActor) => moveTask(id, { codePlanId }, actor)
+
+/** Move a task within its owner's list: after another task there, or first (null). */
+export async function moveTaskAfter(id: string, afterTaskId: string | null, actor?: ArtifactActor) {
+  const task = await db.transaction(async (tx) => {
+    const existing = await tx.query.tasks.findFirst({ where: eq(tasks.id, id) })
+    if (!existing || afterTaskId === id) return existing
+    const position = await takePlace(tx, taskOwner(existing), afterTaskId, id)
+    const [moved] = await tx.update(tasks).set({ position }).where(eq(tasks.id, id)).returning()
+    return moved
+  })
+  if (task) await logAudit({ entityType: 'task', entityId: task.id, event: 'reordered', actor, payload: { title: task.title, afterTaskId } })
+  return task ?? null
+}
+
+/**
+ * Set the order of an owner's own tasks. Tasks left out of `taskIds` keep their
+ * current order after the listed ones. Returns the ids in their new order.
+ */
+export async function reorderTasks(owner: TaskOwner, taskIds: string[], actor?: ArtifactActor): Promise<string[]> {
+  if (new Set(taskIds).size !== taskIds.length) throw new Error('A task is listed more than once.')
+  const order = await db.transaction(async (tx) => {
+    const group = await taskGroup(tx, owner)
+    const byId = new Map(group.map((t) => [t.id, t]))
+    const unknown = taskIds.filter((id) => !byId.has(id))
+    if (unknown.length) {
+      throw new Error(`Not tasks of this ${'workItemId' in owner ? 'work item' : 'code plan'} itself: ${unknown.join(', ')}`)
+    }
+    const listed = new Set(taskIds)
+    const next = [...taskIds.map((id) => byId.get(id)!), ...group.filter((t) => !listed.has(t.id))]
+    await storePositions(tx, renumber(next))
+    return next.map((t) => t.id)
+  })
+  await logAudit({
+    entityType: 'workItemId' in owner ? 'work_item' : 'code_plan', entityId: 'workItemId' in owner ? owner.workItemId : owner.codePlanId,
+    event: 'tasks_reordered', actor, payload: { taskCount: order.length },
+  })
+  return order
 }
 
 export async function deleteTask(id: string, actor?: ArtifactActor) {
   const [deleted] = await db
     .delete(tasks)
     .where(eq(tasks.id, id))
-    .returning({ id: tasks.id, title: tasks.title, codePlanId: tasks.codePlanId })
-  if (deleted) await logAudit({ entityType: 'task', entityId: deleted.id, event: 'deleted', actor, payload: { title: deleted.title, codePlanId: deleted.codePlanId }, productId: await productIdFor({ codePlanId: deleted.codePlanId }) })
+    .returning({ id: tasks.id, title: tasks.title, codePlanId: tasks.codePlanId, workItemId: tasks.workItemId })
+  if (deleted) {
+    const owner = taskOwner(deleted)
+    await logAudit({ entityType: 'task', entityId: deleted.id, event: 'deleted', actor, payload: { title: deleted.title, ...owner }, productId: await productIdFor(owner) })
+  }
   return deleted ?? null
 }
 

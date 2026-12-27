@@ -281,6 +281,13 @@
       "when": 1797600000000,
       "tag": "0039_voice_review_metadata",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1798400000000,
+      "tag": "0040_task_owner_and_position",
+      "breakpoints": true
     }
   ]
 }

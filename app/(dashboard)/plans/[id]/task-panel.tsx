@@ -38,7 +38,8 @@ import { createTaskAction, updateTaskAction, deleteTaskAction } from '../../acti
 
 export type TaskRow = {
   id: string
-  codePlanId: string
+  /** The plan the panel is opened from. */
+  planId: string
   title: string
   description: string
   tags: string[]
@@ -162,7 +163,7 @@ function TaskEditor({ task, members, onDeleted }: { task: TaskRow; members: Memb
 
   function handleDelete() {
     startTransition(async () => {
-      const result = await deleteTaskAction(task.id, task.codePlanId)
+      const result = await deleteTaskAction(task.id, task.planId)
       if (result?.error) {
         toast.error(result.error)
         return
@@ -200,7 +201,7 @@ function TaskEditor({ task, members, onDeleted }: { task: TaskRow; members: Memb
         <SheetTitle className="sr-only">{task.title}</SheetTitle>
         <SheetDescription asChild>
           <span className="flex items-center gap-3">
-            <Link href={`/plans/${task.codePlanId}`} className="flex items-center gap-1 hover:text-accent transition-colors w-fit">
+            <Link href={`/plans/${task.planId}`} className="flex items-center gap-1 hover:text-accent transition-colors w-fit">
               {task.planTitle}
               <ArrowUpRight className="h-3.5 w-3.5" />
             </Link>
@@ -315,7 +316,7 @@ function TaskForm({
   onDone: () => void
 }) {
   const isEdit = !!task
-  const [planId, setPlanId] = useState(task?.codePlanId ?? plans[0]?.id ?? '')
+  const [planId, setPlanId] = useState(task?.planId ?? plans[0]?.id ?? '')
   const [status, setStatus] = useState<string>(task?.status ?? 'not_started')
   const [priority, setPriority] = useState<string>(task?.priority ?? 'medium')
   const [assigneeId, setAssigneeId] = useState<string>(task?.assigneeId ?? 'none')

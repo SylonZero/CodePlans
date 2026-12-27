@@ -44,14 +44,14 @@ type Draft = {
   broadcastTitle?: string
 }
 
-export function subjectUrl(subjectType: string, subjectId: string, extra?: { planId?: string; productSlug?: string }) {
+export function subjectUrl(subjectType: string, subjectId: string, extra?: { planId?: string | null; workItemId?: string | null; productSlug?: string }) {
   switch (subjectType) {
     case 'spec': return `/specs/${subjectId}`
     case 'code_plan': return `/plans/${subjectId}`
     case 'work_item': return `/work-items?item=${subjectId}`
     case 'release': return `/releases/${subjectId}`
     case 'asset': return `/assets/${subjectId}`
-    case 'task': return extra?.planId ? `/plans/${extra.planId}?task=${subjectId}` : `/tasks?task=${subjectId}`
+    case 'task': return extra?.planId ? `/plans/${extra.planId}?task=${subjectId}` : extra?.workItemId ? `/work-items?item=${extra.workItemId}` : `/tasks?task=${subjectId}`
     case 'product': return extra?.productSlug ? `/products/${extra.productSlug}` : '/products'
     default: return '/my-work'
   }
@@ -208,7 +208,7 @@ async function draftFor(e: AuditEvent): Promise<Draft | null> {
     case 'task:assigned': {
       const to = e.payload.assigneeId as string | undefined
       const task = await db.query.tasks.findFirst({ where: eq(tasks.id, e.entityId) })
-      return to && task ? { eventType: 'task.assigned', title: `${who} assigned you ${title}`, broadcastTitle: `${who} assigned ${title}`, recipients: [{ userId: to, reason: 'assignee' }], url: subjectUrl('task', e.entityId, { planId: task.codePlanId }) } : null
+      return to && task ? { eventType: 'task.assigned', title: `${who} assigned you ${title}`, broadcastTitle: `${who} assigned ${title}`, recipients: [{ userId: to, reason: 'assignee' }], url: subjectUrl('task', e.entityId, { planId: task.codePlanId, workItemId: task.workItemId }) } : null
     }
     case 'code_plan:created': {
       const targets = (await db.select({ id: codePlanAssets.assetId }).from(codePlanAssets).where(eq(codePlanAssets.codePlanId, e.entityId))).map((r) => r.id)

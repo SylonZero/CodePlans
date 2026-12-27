@@ -2,9 +2,10 @@ import { and, desc, eq, gt, inArray, isNull, notInArray } from 'drizzle-orm'
 import { db } from './index'
 import {
   assetCapabilities, assetDependencies, assets, codePlanAssets, codePlans, products, releaseAssets, releases, reviewParticipants, reviews,
-  specLinks, specRevisions, specs, syncLog, tasks as tasksTable, workItemCodePlans, workItems,
+  specLinks, specRevisions, specs, syncLog, workItemCodePlans, workItems,
 } from './schema'
 import { productAccessWhere, getTasks, getOwnedAssets, type OwnedAsset } from './queries'
+import { planProgress, planTaskRows } from './plan-tasks'
 import { getUserResponsibilities } from './responsibilities'
 import { canRatify, listOpenReviews, personallyEditedSpecs, type ReviewListRow } from './reviews'
 import { OPEN_STATES, isApprovedNow, lastApprovedVersion, planDeliveryState, specDeliveries, subjectReviewInfo, type DeliveryState, type SubjectReviewState } from './review-state'
@@ -226,19 +227,19 @@ export async function getMyWork(userId: string, opts: { productId?: string; sinc
 
   // My tasks, including overdue ones.
   const myTasks = (await getTasks(userId, { assigneeId: userId, productId: opts.productId }))
-    .filter((t) => t.status !== 'done' && t.planStatus === 'active')
-  const taskPlanIds = [...new Set(myTasks.map((t) => t.codePlanId))]
+    .flatMap((t) => (t.status !== 'done' && t.planStatus === 'active' && t.planId ? [{ ...t, planId: t.planId, planTitle: t.planTitle ?? '' }] : []))
+  const taskPlanIds = [...new Set(myTasks.map((t) => t.planId))]
   const planProduct = new Map((taskPlanIds.length ? await db.select({ id: codePlans.id, productId: codePlans.productId }).from(codePlans).where(inArray(codePlans.id, taskPlanIds)) : [])
     .map((p) => [p.id, productName.get(p.productId) ?? '']))
   for (const t of myTasks.filter((t) => t.endDate && t.endDate.slice(0, 10) < today)) {
     needsYou.push({ key: `overdue:${t.id}`, kind: 'overdue_task', verb: 'Overdue', title: t.title, detail: `${t.planTitle} · due ${t.endDate!.slice(0, 10)}`,
-      url: `/plans/${t.codePlanId}`, reason: 'assignee', productName: planProduct.get(t.codePlanId), urgent: true, lenses: ['developer'] })
+      url: `/plans/${t.planId}`, reason: 'assignee', productName: planProduct.get(t.planId), urgent: true, lenses: ['developer'] })
   }
 
   // ── In flight ──
   const taskGroups: TaskGroup[] = []
   for (const planId of taskPlanIds) {
-    const tasks = myTasks.filter((t) => t.codePlanId === planId)
+    const tasks = myTasks.filter((t) => t.planId === planId)
     const [planSpecs, prs, activated] = await Promise.all([
       db.select({ spec: specs }).from(specLinks).innerJoin(specs, eq(specLinks.specId, specs.id))
         .where(and(eq(specLinks.targetType, 'code_plan'), eq(specLinks.targetId, planId), notInArray(specs.status, ['superseded']))),
@@ -266,13 +267,13 @@ export async function getMyWork(userId: string, opts: { productId?: string; sinc
     .where(and(inArray(codePlans.productId, productIds), eq(codePlans.ownerId, userId), inArray(codePlans.status, ['draft', 'active']))) : []
   const planStates = new Map((ownedPlans.length ? await db.select({ id: reviews.subjectId, state: reviews.state }).from(reviews)
     .where(and(eq(reviews.subjectType, 'code_plan'), inArray(reviews.subjectId, ownedPlans.map((p) => p.id)), inArray(reviews.state, OPEN_STATES))) : []).map((r) => [r.id, r.state]))
+  const ownedProgress = await planProgress(ownedPlans.map((p) => p.id))
   const plans = []
   for (const p of ownedPlans) {
-    const tasks = await getTasks(userId, { planId: p.id })
-    const done = tasks.filter((t) => t.status === 'done').length
+    const { taskCount, completedTaskCount: done } = ownedProgress.get(p.id)!
     const soon = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)
-    plans.push({ id: p.id, title: p.title, status: p.status, progress: tasks.length ? Math.round((done / tasks.length) * 100) : 0, deadline: p.deadline,
-      atRisk: !!p.deadline && p.deadline.slice(0, 10) <= soon && done < tasks.length,
+    plans.push({ id: p.id, title: p.title, status: p.status, progress: taskCount ? Math.round((done / taskCount) * 100) : 0, deadline: p.deadline,
+      atRisk: !!p.deadline && p.deadline.slice(0, 10) <= soon && done < taskCount,
       review: planStates.get(p.id) ?? ((await isApprovedNow('code_plan', p.id)) ? 'approved' : null) })
   }
 
@@ -381,9 +382,10 @@ async function lensPanels(userId: string, productIds: string[], productName: Map
   if (ctx.emProducts.length) {
     const soon = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)
     const active = await db.select().from(codePlans).where(and(inArray(codePlans.productId, ctx.emProducts), eq(codePlans.status, 'active')))
+    const activeProgress = await planProgress(active.map((p) => p.id))
     for (const p of active) {
-      const tasks = await getTasks(userId, { planId: p.id })
-      const open = tasks.filter((t) => t.status !== 'done').length
+      const { taskCount, completedTaskCount } = activeProgress.get(p.id)!
+      const open = taskCount - completedTaskCount
       if (p.deadline && p.deadline.slice(0, 10) <= soon && open > 0) {
         panels.plansAtRisk.push({ id: p.id, title: p.title, deadline: p.deadline.slice(0, 10), openTasks: open, overdue: p.deadline.slice(0, 10) < today })
       }
@@ -584,7 +586,7 @@ async function buildReviewQueue(userId: string, ctx: WorkContext, awaiting: Revi
     subjectReviewInfo('code_plan', planRows.map((x) => ({ id: x.id, version: x.revision }))),
     specDeliveries(cSpecIds),
     cPlanIds.length ? db.select().from(specLinks).where(and(eq(specLinks.targetType, 'code_plan'), inArray(specLinks.targetId, cPlanIds))) : [],
-    cPlanIds.length ? db.select({ planId: tasksTable.codePlanId }).from(tasksTable).where(and(inArray(tasksTable.codePlanId, cPlanIds), eq(tasksTable.status, 'not_started'))) : [],
+    planTaskRows(cPlanIds, ['not_started']),
   ])
   const allSpecLinks = cSpecIds.length ? await db.select().from(specLinks).where(inArray(specLinks.specId, cSpecIds)) : []
   const planSpecs = new Map<string, string[]>()
