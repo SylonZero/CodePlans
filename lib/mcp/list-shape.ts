@@ -43,6 +43,8 @@ export function compactWorkItem(w: WorkItemWithContext) {
     ...(w.externalState ? { externalState: w.externalState } : {}),
     ...(w.externalDeleted ? { externalDeleted: true } : {}),
     owner: w.ownerName ?? null,
+    taskCount: w.taskCount,
+    completedTaskCount: w.completedTaskCount,
     updatedAt: w.updatedAt,
   }
 }

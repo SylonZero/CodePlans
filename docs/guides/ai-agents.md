@@ -38,7 +38,7 @@ the server and adds the CodePlans [agent skills](agent-skills.md):
 `/plugin marketplace add SylonZero/CodePlans`, then
 `/plugin install codeplans@codeplans`.
 
-## The tool catalog (87 tools)
+## The tool catalog (90 tools)
 
 **Read** (any key):
 
@@ -46,7 +46,7 @@ the server and adds the CodePlans [agent skills](agent-skills.md):
 |---|---|
 | Search | `search`: text search across products, assets, plans, tasks, work items, specs and releases |
 | Products & assets | `list_products` · `get_product` · `get_asset` · `get_modeling_guide` |
-| Demand & debt | `list_work_items` · `get_tech_debt_register` |
+| Demand & debt | `list_work_items` · `get_work_item` · `get_tech_debt_register` |
 | Plans & tasks | `list_code_plans` · `get_code_plan` |
 | Releases & history | `list_releases` · `get_release` · `get_asset_history` |
 | Asset record | `get_asset_record` |
@@ -62,7 +62,7 @@ the server and adds the CodePlans [agent skills](agent-skills.md):
 | Demand | `create_work_item` · `update_work_item` · `update_work_item_status` · `link_work_item_to_plan` · `unlink_work_item_from_plan` |
 | Outside reports | `import_work_items` · `import_github_issues` · `triage_work_item` |
 | Plans | `create_code_plan` · `update_code_plan` · `activate_plan` · `complete_plan` · `add_plan_asset` · `remove_plan_asset` · `update_plan_asset` |
-| Tasks | `create_task` · `update_task` · `update_task_status` |
+| Tasks | `plan_work_item` · `create_task` · `update_task` · `update_task_status` · `reorder_tasks` |
 | Releases | `create_release` · `update_release` · `attach_plan_to_release` · `detach_plan_from_release` · `set_release_asset` · `ship_release` |
 | History | `record_design_note` |
 | Asset record | `graduate_work_item` |
@@ -141,13 +141,22 @@ Imported git URLs are provenance; never replace native edits on a capture rerun.
 Specs created with `sourceType: git_import` start in review for a person to
 check; only a title or body edit creates a new version.
 
+**Before starting a work item** — break it into tasks. `get_work_item` returns
+the item with its tasks in order; `plan_work_item` adds an ordered list of
+technical steps in one call, whether or not the item is in a plan yet. Once the
+item is linked to a plan, `get_code_plan` lists those tasks with the plan's own.
+Give `create_task` a `workItemId` for a step that delivers an item, or a
+`codePlanId` for work that belongs to the plan itself (setup, installs,
+migrations). `reorder_tasks` sets the order.
+
 **While delivering a plan** — keep the record live: `update_task_status` as
 work lands, `update_plan_asset` to record branch/PR status, `create_work_item`
 (type `tech_debt`) for debt discovered along the way.
 
 **After completing a plan** — close the loop: `complete_plan` with
 `resolveLinkedWorkItems` (the ids of the work items the plan delivered, or
-`true` for every linked open item that is safe to resolve). Completing a plan
+`true` for every linked open item that is safe to resolve, which leaves out
+items with unfinished tasks). Completing a plan
 never resolves work items on its own; the result lists the ones still open in
 `openLinkedWorkItems`. Then
 `record_design_note` on each significantly changed asset — one paragraph on

@@ -80,7 +80,7 @@ describe('the author scope', () => {
     'create_spec', 'update_spec', 'link_spec', 'unlink_spec',
     'create_asset', 'update_asset', 'add_asset_dependency', 'remove_asset_dependency',
     'create_code_plan', 'update_code_plan', 'add_plan_asset', 'update_plan_asset', 'remove_plan_asset',
-    'create_task', 'update_task', 'update_task_status',
+    'plan_work_item', 'create_task', 'reorder_tasks', 'update_task', 'update_task_status',
     'create_work_item', 'update_work_item', 'update_work_item_status', 'triage_work_item',
     'link_work_item_to_plan', 'unlink_work_item_from_plan',
     'record_design_note', 'request_review',

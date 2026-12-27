@@ -36,6 +36,7 @@ import type { WorkItemStatus } from '@/lib/types'
 import type { WorkItemWithContext } from '@/lib/db/queries'
 import { cn } from '@/lib/utils'
 import { TriageBlock } from './triage-block'
+import { WorkItemTasks } from './work-item-tasks'
 import {
   createWorkItemAction,
   updateWorkItemAction,
@@ -168,6 +169,12 @@ function WorkItemEditor({
   const formRef = useRef<HTMLFormElement>(null)
   const [type, setType] = useState<string>(item.type)
   const [status, setStatus] = useState<string>(item.status)
+  // Starting one of the item's tasks moves the item too; follow it, so the next save doesn't put the old status back.
+  const [knownStatus, setKnownStatus] = useState<string>(item.status)
+  if (item.status !== knownStatus) {
+    setKnownStatus(item.status)
+    setStatus(item.status)
+  }
   const [severity, setSeverity] = useState<string>(item.severity)
   const [assetId, setAssetId] = useState<string>(item.assetId ?? 'none')
   const [ownerId, setOwnerId] = useState<string>(item.ownerId ?? 'none')
@@ -328,6 +335,7 @@ function WorkItemEditor({
       </form>
 
       <div className="space-y-5 px-4">
+        <WorkItemTasks key={`tasks-${item.id}`} workItemId={item.id} members={members} />
         <NativeSpecsPanel key={item.id} productId={item.productId} targetType="work_item" targetId={item.id} />
         <LazyDiscussion key={`discussion-${item.id}`} subjectType="work_item" subjectId={item.id} />
         {item.specUrl && <SpecSection specUrl={item.specUrl} />}
@@ -390,6 +398,7 @@ function WorkItemEditor({
               <AlertDialogTitle>Delete work item?</AlertDialogTitle>
               <AlertDialogDescription>
                 This will permanently delete &ldquo;{item.title}&rdquo;
+                {item.taskCount > 0 ? `, its ${item.taskCount} task${item.taskCount === 1 ? '' : 's'},` : ''}
                 {item.linkedPlans.length > 0
                   ? ` and unlink it from ${item.linkedPlans.length} plan${item.linkedPlans.length === 1 ? '' : 's'}`
                   : ''}

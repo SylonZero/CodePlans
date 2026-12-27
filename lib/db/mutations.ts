@@ -515,7 +515,19 @@ export async function updateTask(id: string, data: UpdateTaskData, actor?: Artif
   if (task?.assigneeId && task.assigneeId !== existing.assigneeId) {
     await logAudit({ entityType: 'task', entityId: task.id, event: 'assigned', actor, payload: { title: task.title, assigneeId: task.assigneeId } })
   }
+  if (task && existing.status === 'not_started' && task.status !== 'not_started') await workItemStarted(task.workItemId, actor)
   return task ?? null
+}
+
+/**
+ * Work on one of an item's tasks is work on the item: an open or planned one
+ * moves to in progress. Finishing its tasks doesn't resolve it, since only a
+ * person or agent looking at the item knows whether they covered it.
+ */
+async function workItemStarted(workItemId: string | null, actor?: ArtifactActor) {
+  if (!workItemId) return
+  const item = await db.query.workItems.findFirst({ where: eq(workItems.id, workItemId) })
+  if (item && (item.status === 'open' || item.status === 'planned')) await updateWorkItemStatus(workItemId, 'in_progress', actor)
 }
 
 export async function updateTaskStatus(id: string, status: 'not_started' | 'in_progress' | 'done', actor?: ArtifactActor) {
@@ -541,6 +553,7 @@ export async function updateTaskStatus(id: string, status: 'not_started' | 'in_p
       actor,
       payload: { title: task.title, status },
     })
+    if (existing.status === 'not_started' && status !== 'not_started') await workItemStarted(task.workItemId, actor)
   }
   return task ?? null
 }
@@ -570,10 +583,9 @@ export async function moveTask(id: string, owner: TaskOwner, actor?: ArtifactAct
     return moved
   })
   if (task) await logAudit({ entityType: 'task', entityId: task.id, event: 'moved', actor, payload: { title: task.title, ...owner } })
+  if (task && task.status !== 'not_started') await workItemStarted(task.workItemId, actor)
   return task ?? null
 }
-
-export const moveTaskToPlan = (id: string, codePlanId: string, actor?: ArtifactActor) => moveTask(id, { codePlanId }, actor)
 
 /** Move a task within its owner's list: after another task there, or first (null). */
 export async function moveTaskAfter(id: string, afterTaskId: string | null, actor?: ArtifactActor) {
@@ -611,6 +623,20 @@ export async function reorderTasks(owner: TaskOwner, taskIds: string[], actor?: 
     event: 'tasks_reordered', actor, payload: { taskCount: order.length },
   })
   return order
+}
+
+type PlannedTask = Omit<CreateTaskData, 'codePlanId' | 'workItemId'>
+
+/**
+ * Break a work item into tasks, in the order given. A title the item already
+ * has keeps its task, and new ones go right after the task listed before them,
+ * so re-running with a longer list fills in the gaps without duplicates.
+ */
+export async function planWorkItem(workItemId: string, planned: PlannedTask[], actor?: ArtifactActor) {
+  let previous: string | undefined
+  for (const task of planned) {
+    previous = (await createTask({ ...task, workItemId, afterTaskId: previous }, actor)).id
+  }
 }
 
 export async function deleteTask(id: string, actor?: ArtifactActor) {

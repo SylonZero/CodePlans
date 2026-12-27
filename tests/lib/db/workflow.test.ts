@@ -6,7 +6,7 @@ import { users, organizationMembers, productSettings, codePlans } from '@/lib/db
 import { registerEnterpriseHooks, resetEnterpriseHooks } from '@/lib/ee/registry'
 import { getWorkflowLevel, setOrgWorkflowDefault, setProductWorkflowLevel, checkActivation, availableWorkflowLevels } from '@/lib/db/workflow'
 import { addProductMember } from '@/lib/db/responsibilities'
-import { setAssetOwners, updateTaskStatus, updateCodePlan, updateTask, moveTaskToPlan, createCodePlan } from '@/lib/db/mutations'
+import { setAssetOwners, updateTaskStatus, updateCodePlan, updateTask, moveTask, createCodePlan } from '@/lib/db/mutations'
 import { createSpec, updateSpec } from '@/lib/db/specs'
 import { requestReview, decideReview } from '@/lib/db/reviews'
 
@@ -122,8 +122,8 @@ describe('gated workflow', () => {
     await approve('code_plan', F.planActive)
     const other = await createCodePlan({ productId: F.productShared, title: 'Next iteration', description: 'd', type: 'feature', tags: [], targetAssetIds: [] }, F.alice)
     await (db as any).update(codePlans).set({ status: 'active' }).where(eq(codePlans.id, other.id))
-    await expect(moveTaskToPlan(F.task2, other.id, { id: F.bob })).rejects.toThrow('before its tasks can start')
-    await expect(moveTaskToPlan(F.task1, other.id, { id: F.bob })).resolves.toMatchObject({ codePlanId: other.id })
+    await expect(moveTask(F.task2, { codePlanId: other.id }, { id: F.bob })).rejects.toThrow('before its tasks can start')
+    await expect(moveTask(F.task1, { codePlanId: other.id }, { id: F.bob })).resolves.toMatchObject({ codePlanId: other.id })
   })
 
   it('blocks spec activation until approved, including an edit made in the same change', async () => {

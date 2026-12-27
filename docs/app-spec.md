@@ -263,9 +263,9 @@ How sync keeps provenance straight:
 | `getProducts(userId, productId?)` | `Product[]` | Org-aware, optionally narrowed; includes `assetCount` + `activePlanCount` via correlated subqueries |
 | `getProduct(slug, userId)` | `Product & { assets }` \| `null` | Org-aware; assets ordered by createdAt desc; `dependencies` always `[]` |
 | `getCodePlans(userId, filters?)` | `CodePlan[]` | Org-aware; filters: `productId`, `status`, `type`; includes `taskCount`, `completedTaskCount`, `progress`, `productName` |
-| `getCodePlan(id, userId)` | `CodePlanDetail` \| `null` | Org-scope guarded; includes full `tasks[]` (the plan's own first, then each linked work item's), `assignees[]`, `targetAssets[]`, `planAssets[]` (per-asset branch/PR); `progress` = % done |
-| `getTasks(userId, filters?)` | `TaskWithContext[]` | Org-aware; filters: `planId` (the plan's own tasks and its work items'), `assigneeId`, `status`; includes `planId`, `planTitle` and `planStatus` of the plan each task is seen through (null for an item in no plan), `workItemTitle`, `assetName`, `assigneeName` |
-| `getWorkItems(userId, filters?)` | `WorkItemWithContext[]` | Org-aware; filters: `productId`, `assetId`, `type`, `status`, `planId`; includes product/asset names + `linkedPlans[]` |
+| `getCodePlan(id, userId)` | `CodePlanDetail` \| `null` | Org-scope guarded; includes full `tasks[]` (the plan's own first, then each linked work item's), `workItemGroups[]` (the linked items in link order, for grouping), `unplannedWorkItemCount` (open linked items with no tasks), `assignees[]`, `targetAssets[]`, `planAssets[]` (per-asset branch/PR); `progress` = % done |
+| `getTasks(userId, filters?)` | `TaskWithContext[]` | Org-aware; filters: `planId` (the plan's own tasks and its work items'), `workItemId` (in task order), `assigneeId`, `status`; includes `planId`, `planTitle` and `planStatus` of the plan each task is seen through (null for an item in no plan), `workItemTitle`, `assetName`, `assigneeName` |
+| `getWorkItems(userId, filters?)` | `WorkItemWithContext[]` | Org-aware; filters: `productId`, `assetId`, `type`, `status`, `planId`; includes product/asset names, `linkedPlans[]`, `taskCount` and `completedTaskCount` |
 | `getWorkItem(id, userId)` | `WorkItemWithContext` \| `null` | Org-scope guarded |
 | `getAssetOptions(userId)` | `{id,name,productId}[]` | Flat asset list across accessible products (dropdowns) |
 | `getProductDependencyEdges(productId)` | `DependencyEdge[]` | All edges whose source asset is in the product |
@@ -299,7 +299,8 @@ How sync keeps provenance straight:
 | `updateCodePlan(id, data)` | none | Bumps `updatedAt` |
 | `deleteCodePlan(id, userId)` | creatorId = userId | Returns `{ id }` or null |
 | `createTask(data)` | none | Needs exactly one of `codePlanId`, `workItemId`; default status=not_started; goes to the end of its owner's list, or after `afterTaskId` (null: first) |
-| `updateTask(id, data)` | none | Bumps `updatedAt` |
+| `planWorkItem(workItemId, tasks, actor)` | none | Adds an ordered list of tasks to a work item in one step; a title the item already has is skipped, so a re-run adds nothing twice |
+| `updateTask(id, data)` | none | Bumps `updatedAt`. Starting the first task of a native open or planned work item moves the item to in_progress; finishing the last one never resolves it |
 | `updateTaskStatus(id, status)` | none | Narrow update, bumps `updatedAt` |
 | `deleteTask(id)` | none | Returns `{ id }` or null |
 | `moveTask(id, owner)` | none | Gives the task another owner (plan or work item), at the end of its list; mirrored tasks stay on a plan |
@@ -455,23 +456,23 @@ Client component (`PlansClient`) with:
 - Header: title, type badge, status badge, description, product link, date range, deadline
 - Action buttons (`plan-actions.tsx`): Edit (side panel → `updateCodePlanAction`), "Activate Plan" (draft only → `activatePlanAction`), "Mark Complete" (active only → `completePlanAction`), Delete → `deleteCodePlanAction`
 - **Link Milestone** (`plan-sync-dialog.tsx`): binds the plan to a GitHub milestone via an org connection; milestone issues mirror as read-only plan tasks (mixed with native tasks); Unlink converts mirrored tasks to native. Sync also refreshes `code_plan_assets.prStatus` for PR URLs in the connection's repo
-- Stats row: Overall Progress (% + progress bar + task count), Target Assets (count + names), Assignees (avatars)
+- Stats row: Overall Progress (% + progress bar + task count, over the plan's own tasks and its work items'; says when open linked items have no tasks yet), Target Assets (count + names), Assignees (avatars)
 - Tags row
 - Tabs (v0.4.4: the long-form description + linked spec moved into a default **Overview** tab — the spec anchors the work, and every tab's content starts above the fold): **Overview** (clamped markdown description via `plan-description-card.tsx`, linked design spec via `SpecCard`, empty-state prompt when neither exists) / Tasks / Assets & PRs / Impact / Work Items
 - **Target Assets & PRs** (`plan-assets-section.tsx`): per-asset rows with branch, PR link, PR status badge; inline edit form; add/remove target assets → plan-asset actions
 - **Impact Analysis**: assets depending on the plan's targets (via `asset_dependencies`), with dependency path and health badges
-- **Linked Work Items**: items linked via `work_item_code_plans` with type/status badges
-- Tasks section (`plan-tasks-section.tsx`): tasks in **title order with numbers compared naturally** ("T2" before "T10"; `lib/task-order.ts`, also the order `get_code_plan` returns); **list view by default** (paginated, 25/page) with a board toggle; quick-add row (title + Enter); selection checkboxes with a bulk bar (status/priority/assignee/**move to another plan**); wrapped titles with in-progress % shown; board = 3-column kanban by status
+- **Linked Work Items**: items linked via `work_item_code_plans` with type/status badges, and their task counts. Linking an item means this plan delivers it: its tasks join the plan's list and progress. Leave follow-ups unlinked
+- Tasks section (`plan-tasks-section.tsx`): **list view by default**, grouped (`lib/task-groups.ts`): the plan's own tasks first, then each linked work item with its type, status and "n of m done", or "Not planned yet" when it has no tasks. Groups fold (resolved and won't-fix items start folded), each has an Add row (title + Enter), and tasks are **reordered by hand** inside their group by dragging the handle or with the arrow keys on it; `get_code_plan` returns the same order. New tasks go to the end. Selection checkboxes with a bulk bar (status/priority/assignee/**move to** this plan, one of its work items or another plan); a board toggle, where a card names its work item; wrapped titles with in-progress % shown; board = 3-column kanban by status
   - Done column capped at 5 shown (board view)
-  - "Add Task" button → task create form → `createTaskAction`
+  - "Add Task" button → task create form, with a "Part of" choice of this plan or a linked work item → `createTaskAction`
   - Task cards: title (strikethrough if done), priority badge, effort hours
 
 ---
 
 #### Task panel
-Tasks live on their code plan; there is no global Tasks page. `/tasks?task=<id>` (old links, notification emails) redirects to `/plans/<planId>?task=<id>`, and plain `/tasks` to `/plans`.
+Each task belongs to one code plan or one work item; there is no global Tasks page. `/tasks?task=<id>` (old links, notification emails) redirects to `/plans/<planId>?task=<id>`, or to `/work-items?item=<id>&task=<id>` when the task's work item is in no plan, and plain `/tasks` to `/plans`.
 
-**Task panel** (`plans/[id]/task-panel.tsx`, Sheet-based, deep-linkable on the plan page via `?task=<id>`; My Work and task notifications link there):
+**Task panel** (`plans/[id]/task-panel.tsx`, Sheet-based, deep-linkable on the plan page and in the work item panel via `?task=<id>`; My Work and task notifications link there):
 - **Auto-save editor** (no view/edit split): status/priority/assignee selects commit on change, text/effort fields on blur, toast confirm → `updateTaskAction`; delete → `deleteTaskAction`; mirrored tasks disable tracker-owned fields. The description uses the shared markdown rich text editor (same as plans and work items, also in the plan page's Add task dialog); mirrored tasks show it rendered, read-only
 
 ---
@@ -481,9 +482,9 @@ Client component (`WorkItemsClient`) with:
 - Stats: Open Items / In Progress / Resolved / Open Tech Debt
 - Status tabs (All/Open/Planned/In Progress/Resolved); type, asset, area, **severity** (multi-select) and **tag** (searchable, any-of) filters; source/triage filter when external items exist; view toggle: **List** / **Debt Register**
 - Severity, tags and sort live in the URL (`?severity=high,critical&tags=cuda&sort=severity&dir=asc`, logic in `lib/work-item-list.ts`), so a filtered list can be shared; active filters show as removable chips
-- List: table with title (+ triage badge, mirrored-source icon, up to three clickable `#tag` chips), type/severity badges, asset + area, linked plan links, status badge, created and updated; **Severity, Created and Updated headers sort** (descending → ascending → off) — paginated at 25/50/100 rows (remembered per viewer; resets on filter change)
+- List: table with title (+ triage badge, mirrored-source icon, up to three clickable `#tag` chips), type/severity badges, asset + area, linked plan links, status badge with "n of m tasks", created and updated; **Severity, Created and Updated headers sort** (descending → ascending → off) — paginated at 25/50/100 rows (remembered per viewer; resets on filter change)
 - Debt Register: open `tech_debt` items grouped by asset with critical/high rollups
-- Deep-linkable panel (`?item=<id>`, also reachable at `/work-items/<id>`; opening and closing keeps the list's filters); tags in the panel link to the list filtered by that tag. **Auto-save editor** (selects commit on change, inputs on blur, toast confirm) — no view/edit mode split; link/unlink to plans; mirrored items disable tracker-owned fields (mutations also reject mirrored-field writes)
+- Deep-linkable panel (`?item=<id>`, also reachable at `/work-items/<id>`; opening and closing keeps the list's filters); tags in the panel link to the list filtered by that tag. **Auto-save editor** (selects commit on change, inputs on blur, toast confirm) — no view/edit mode split; a **Tasks** section (`work-item-tasks.tsx`) to add, reorder and open the item's tasks, whether or not it is in a plan; link/unlink to plans; deleting an item deletes its tasks, and the confirmation gives the count; mirrored items disable tracker-owned fields (mutations also reject mirrored-field writes)
 
 #### Route aliases and 404
 `next.config.mjs` redirects `/code-plans[/…]` → `/plans[/…]`, and `/work-items/<id>` → `/work-items?item=<id>`. (`/search` used to redirect to the wiki's search; it is now the global search page, which links to the wiki's document search.) Unknown routes render `app/not-found.tsx`, a branded page linking the main sections.
@@ -496,7 +497,7 @@ Client component (`IntegrationsClient`) with:
 - Delete with confirm (mirrored items are kept, stop syncing)
 
 #### `/api/mcp/[transport]` — MCP server (no UI)
-Streamable HTTP MCP endpoint (`mcp-handler`) with 71 tools wrapping the query/mutation layer (task assignees resolved by workspace-member email) — reads, plus management of products/assets/dependencies (incl. `move_asset` model refactoring and asset `layer`), plan lifecycle (activate/complete incl. write-back), plan targets, work items, tasks, releases (create/update/attach/version-stamp/ship — shipped releases reject mutation), `get_asset_history`, `record_design_note` (agent-attributed design-log entries), `get_asset_record`, `graduate_work_item`, and seven spec tools (`create_spec`, `get_spec`, `list_specs`, `update_spec`, `supersede_spec`, `link_spec`, `unlink_spec`); `get_modeling_guide` carries the boundary rule and layer taxonomy; record deletes are deliberately excluded (link removals only) — see `docs/specs/mcp-server-spec.md`. Auth: `Authorization: Bearer cpk_…` resolved by `lib/mcp/auth.ts` to a user (scopes: read/write); 401 without a valid key. `proxy.ts` exempts this path from session redirects. Connect: `claude mcp add --transport http codeplans <base>/api/mcp/mcp --header "Authorization: Bearer <key>"`.
+Streamable HTTP MCP endpoint (`mcp-handler`) with 90 tools wrapping the query/mutation layer (task assignees resolved by workspace-member email) — reads, plus management of products/assets/dependencies (incl. `move_asset` model refactoring and asset `layer`), plan lifecycle (activate/complete incl. write-back), plan targets, work items, tasks, releases (create/update/attach/version-stamp/ship — shipped releases reject mutation), `get_asset_history`, `record_design_note` (agent-attributed design-log entries), `get_asset_record`, `graduate_work_item`, and seven spec tools (`create_spec`, `get_spec`, `list_specs`, `update_spec`, `supersede_spec`, `link_spec`, `unlink_spec`); `get_modeling_guide` carries the boundary rule and layer taxonomy; record deletes are deliberately excluded (link removals only) — see `docs/specs/mcp-server-spec.md`. Auth: `Authorization: Bearer cpk_…` resolved by `lib/mcp/auth.ts` to a user (scopes: read/write); 401 without a valid key. `proxy.ts` exempts this path from session redirects. Connect: `claude mcp add --transport http codeplans <base>/api/mcp/mcp --header "Authorization: Bearer <key>"`.
 
 #### `/team` — Team Management
 - Requires org membership; shows message if no org

@@ -102,6 +102,29 @@ export function closeOutSuite(label: string) {
       expect(byId.get(mirrored)!.otherOpenPlans).toEqual([])
     })
 
+    it('leaves an item with unfinished tasks open unless it is named', async () => {
+      const s = await seed()
+      const itemTask = (workItemId: string, status: 'not_started' | 'done') =>
+        db.insert(tasks).values({ workItemId, title: `Step ${status}`, status })
+      const planId = await s.plan('Plan A')
+      const finished = await s.item('Finished', [planId])
+      const partial = await s.item('Partial', [planId])
+      await itemTask(finished, 'done')
+      await itemTask(partial, 'done')
+      await itemTask(partial, 'not_started')
+      const open = new Map((await getOpenWorkItemsForPlan(planId)).map((i) => [i.id, i.unfinishedTaskCount]))
+      expect(open).toEqual(new Map([[finished, 0], [partial, 1]]))
+
+      const result = await completePlan(planId, { resolveLinkedWorkItems: true }, s.actor)
+      expect(result!.resolvedWorkItems.map((i) => i.id)).toEqual([finished])
+      expect(result!.skippedWorkItems).toEqual([{ id: partial, title: 'Partial', reason: 'unfinished_tasks' }])
+
+      const next = await s.plan('Plan B')
+      await linkWorkItemToPlan(partial, next, s.actor)
+      const named = await completePlan(next, { resolveLinkedWorkItems: [partial] }, s.actor)
+      expect(named!.resolvedWorkItems.map((i) => i.id)).toEqual([partial])
+    })
+
     it('resolveLinkedWorkItems: true resolves the safe items and reports the rest', async () => {
       const s = await seed()
       const planId = await s.plan('Plan A')

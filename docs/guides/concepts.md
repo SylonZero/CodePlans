@@ -9,9 +9,9 @@ keeps returning to.
 ## The object model in one pass
 
 ```
-Product ──▶ Asset ──▶ (targeted by) Code Plan ──▶ Task
+Product ──▶ Asset ──▶ (targeted by) Code Plan ──▶ Task (the plan's own)
    │           │                        │
-   │           │◀── Work Item (demand, linked many-to-many to plans)
+   │           │◀── Work Item (demand, linked many-to-many to plans) ──▶ Task
    │           │
    └─ Release ─┴─ stamps asset versions; groups the plans that ship together
 
@@ -22,13 +22,20 @@ Per asset:  History (derived diary)  ·  Record (delivered reality)
 |---|---|---|
 | **Product** | The unit you *ship, version, and grant access to* | Access control, code plans, releases, integrations targeting |
 | **Asset** | The unit you *change* — the work surface | Health, tech debt, dependencies, owners, history, record |
-| **Work item** | Demand — a feature, bug, UX issue, or debt someone wants addressed | Type, severity, status, target asset, links to plans |
-| **Code plan** | A coordinated change — the bridge from demand to execution | Tasks, target assets (with branch/PR per asset), linked work items, its release |
+| **Work item** | Demand — a feature, bug, UX issue, or debt someone wants addressed | Type, severity, status, target asset, its tasks, links to plans |
+| **Code plan** | A coordinated change — the bridge from demand to execution | Its own tasks and those of its work items, target assets (with branch/PR per asset), linked work items, its release |
 | **Spec** | Product-owned design intent linked to assets, work items, and plans | GFM body, type/area, version, status, supersession, import provenance |
-| **Task** | The unit of execution | Status, assignee, effort, schedule |
+| **Task** | The unit of execution: one technical step of a work item, or of a plan | Status, order, assignee, effort, schedule |
 | **Release** | What ships *together* — always an explicit human act | Attached plans, per-asset version stamps, derived release notes |
 | **Record** | What an asset *is* today — delivered capabilities with receipts | Capabilities (with pinned spec lineage), known issues, debt register; active spec intent shown separately |
 | **History** | How the asset *got here* — a derived diary | Version stamps, delivered plans, resolved items, design notes, spec arrivals and revisions |
+
+A task belongs to exactly one work item or one plan. Plan a work item by
+listing the technical steps to build it, before or after it joins a plan; the
+plan then shows those steps under the item, with the same status everywhere the
+item appears. Work that serves the plan as a whole, such as setup or an install,
+belongs to the plan itself. Link an item to a plan when that plan delivers it;
+leave follow-ups unlinked.
 
 Two of these are load-bearing in ways that are easy to miss, and they're where
 modeling questions concentrate: **products** and **assets**.
@@ -117,7 +124,7 @@ events. Shipped releases become read-only, because the record of what shipped
 must stay trustworthy. Corrections reopen deliberately.
 
 **4. Agents are first-class users.** Everything the UI can do to the model,
-the MCP server exposes — currently 75 tools, with the same access rules and
+the MCP server exposes — currently 90 tools, with the same access rules and
 guardrails enforced at the tool layer (shipped releases reject mutation,
 mirrored items reject writes to tracker-owned fields). Modeling guidance
 ships *inside* the tools (`get_modeling_guide`, and heuristics in tool

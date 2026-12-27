@@ -3,9 +3,9 @@
 // resolves work items on its own (an item can be linked to several plans, and
 // plans often ship with follow-ups still open). Both report the linked items
 // that are still open, and resolve the ones the caller asks for.
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, ne } from 'drizzle-orm'
 import { db } from './index'
-import { codePlans, workItemCodePlans, workItems } from './schema'
+import { codePlans, tasks, workItemCodePlans, workItems } from './schema'
 import { updateCodePlan, updateRelease, updateWorkItemStatus } from './mutations'
 import type { ArtifactActor } from './attribution'
 import { OPEN_WORK_ITEM_STATUSES } from '@/lib/work-item-buckets'
@@ -21,19 +21,22 @@ export type OpenLinkedWorkItem = {
   mirrored: boolean
   /** Draft or active plans outside this plan or release that also link the item. */
   otherOpenPlans: { id: string; title: string; status: 'draft' | 'active' }[]
+  /** The item's own tasks that aren't done. */
+  unfinishedTaskCount: number
 }
 
 /**
  * Which linked open items to resolve. `true` resolves every one that is safe
- * to: not mirrored, and not also linked to another draft or active plan. A
- * list of ids resolves exactly those, including items other plans still link.
+ * to: not mirrored, not also linked to another draft or active plan, and with
+ * no unfinished tasks. A list of ids resolves exactly those, including items
+ * other plans still link and items with tasks left.
  */
 export type ResolveSelection = true | string[]
 
 export type SkippedWorkItem = {
   id: string
   title?: string
-  reason: 'mirrored' | 'linked_to_other_open_plan' | 'not_linked_or_not_open'
+  reason: 'mirrored' | 'linked_to_other_open_plan' | 'unfinished_tasks' | 'not_linked_or_not_open'
 }
 
 export type CloseOutResult = {
@@ -64,7 +67,7 @@ async function openItemsLinkedTo(planIds: string[]): Promise<OpenLinkedWorkItem[
 
   const items = new Map<string, OpenLinkedWorkItem>()
   for (const { source, ...r } of rows) {
-    if (!items.has(r.id)) items.set(r.id, { ...r, mirrored: source !== 'native', otherOpenPlans: [] })
+    if (!items.has(r.id)) items.set(r.id, { ...r, mirrored: source !== 'native', otherOpenPlans: [], unfinishedTaskCount: 0 })
   }
   if (items.size === 0) return []
 
@@ -86,6 +89,10 @@ async function openItemsLinkedTo(planIds: string[]): Promise<OpenLinkedWorkItem[
     if (inScope.has(l.id)) continue
     items.get(l.workItemId)!.otherOpenPlans.push({ id: l.id, title: l.title, status: l.status as 'draft' | 'active' })
   }
+
+  const unfinished = await db.select({ workItemId: tasks.workItemId }).from(tasks)
+    .where(and(inArray(tasks.workItemId, [...items.keys()]), ne(tasks.status, 'done')))
+  for (const t of unfinished) items.get(t.workItemId!)!.unfinishedTaskCount += 1
 
   return [...items.values()].sort((a, b) => a.title.localeCompare(b.title))
 }
@@ -129,6 +136,10 @@ async function closeOut(planIds: string[], selection: ResolveSelection | undefin
     // "All" stays conservative; naming the item is how a caller overrides this.
     if (!chosen && c.otherOpenPlans.length > 0) {
       skippedWorkItems.push({ id: c.id, title: c.title, reason: 'linked_to_other_open_plan' })
+      continue
+    }
+    if (!chosen && c.unfinishedTaskCount > 0) {
+      skippedWorkItems.push({ id: c.id, title: c.title, reason: 'unfinished_tasks' })
       continue
     }
     const item = await updateWorkItemStatus(c.id, 'resolved', actor)

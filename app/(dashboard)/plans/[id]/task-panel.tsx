@@ -38,8 +38,10 @@ import { createTaskAction, updateTaskAction, deleteTaskAction } from '../../acti
 
 export type TaskRow = {
   id: string
-  /** The plan the panel is opened from. */
-  planId: string
+  /** The plan the panel is opened from, if any. */
+  planId: string | null
+  workItemId?: string | null
+  workItemTitle?: string
   title: string
   description: string
   tags: string[]
@@ -54,7 +56,7 @@ export type TaskRow = {
   source?: string
   externalKey?: string
   externalUrl?: string
-  planTitle: string
+  planTitle: string | null
   assetName: string | null
   assigneeName: string | null
 }
@@ -163,7 +165,7 @@ function TaskEditor({ task, members, onDeleted }: { task: TaskRow; members: Memb
 
   function handleDelete() {
     startTransition(async () => {
-      const result = await deleteTaskAction(task.id, task.planId)
+      const result = await deleteTaskAction(task.id)
       if (result?.error) {
         toast.error(result.error)
         return
@@ -200,11 +202,19 @@ function TaskEditor({ task, members, onDeleted }: { task: TaskRow; members: Memb
         </div>
         <SheetTitle className="sr-only">{task.title}</SheetTitle>
         <SheetDescription asChild>
-          <span className="flex items-center gap-3">
-            <Link href={`/plans/${task.planId}`} className="flex items-center gap-1 hover:text-accent transition-colors w-fit">
-              {task.planTitle}
-              <ArrowUpRight className="h-3.5 w-3.5" />
-            </Link>
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {task.workItemId && (
+              <Link href={`/work-items?item=${task.workItemId}`} className="flex items-center gap-1 hover:text-accent transition-colors w-fit">
+                {task.workItemTitle ?? 'Work item'}
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+            )}
+            {task.planId && (
+              <Link href={`/plans/${task.planId}`} className="flex items-center gap-1 hover:text-accent transition-colors w-fit">
+                {task.planTitle}
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+            )}
             {task.externalUrl && (
               <a href={task.externalUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 hover:text-accent transition-colors w-fit">
                 View in {task.source}
@@ -337,7 +347,7 @@ function TaskForm({
           const result = await updateTaskAction(task.id, fd)
           if (result?.error) { setError(result.error); return }
         } else {
-          await createTaskAction(planId, fd)
+          await createTaskAction({ codePlanId: planId }, fd)
         }
         onDone()
       } catch (err: unknown) {

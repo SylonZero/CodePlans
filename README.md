@@ -40,7 +40,7 @@ CodePlans sits between your issue tracker and your architecture diagram:
 - **Assets** represent individual components (apps, services, libraries, datastores, platforms) with health and tech debt tracking
 - **Work Items** are the demand side — features, bugs, UX issues, and tech debt items — linked many-to-many to the plans that address them (natively, or mirrored from GitHub/GitLab)
 - **Code Plans** coordinate related changes across assets with owners, assignees, deadlines, per-asset branch/PR tracking, and progress
-- **Tasks** are the individual units of work tied to a plan and optionally scoped to a specific asset
+- **Tasks** are the technical steps of a work item, in order, or work that belongs to a plan itself; a plan lists both, grouped by work item
 - **Responsibilities** (engineering managers, architects, code owners) decide who reviews what and what shows up in each person's My Work; org roles still decide what they're allowed to do
 
 ---
@@ -90,7 +90,7 @@ See the [reviews guide](docs/guides/reviews-and-comments.md), [My Work guide](do
 | Workspace product switcher (filter all pages by product) | ✅ Available |
 | Tech debt scoring per asset | ✅ Available |
 | Code Plans with status lifecycle (draft → active → completed) | ✅ Available |
-| Plan tasks (list & board views, numbered titles in natural order, deep-linkable task panel) | ✅ Available |
+| Tasks on work items and plans (plan a work item as ordered steps, grouped plan task list, board view, deep-linkable task panel) | ✅ Available |
 | Dashboard with velocity metrics | ✅ Available |
 | Organization & team management | ✅ Available |
 | Role-based access (owner / admin / editor / viewer) | ✅ Available |
@@ -103,7 +103,7 @@ See the [reviews guide](docs/guides/reviews-and-comments.md), [My Work guide](do
 | Analytics wired to real data (velocity, effort accuracy, debt by product) | ✅ Available |
 | Activity feed | ✅ Available |
 | GitHub, GitLab, Jira, Asana & Linear integrations (pull-only mirror into work items) | ✅ Available |
-| MCP server — 75 tools incl. text search, native specs with version history, reviews & comments, responsibilities, product/asset/dependency management, model refactoring (move_asset), releases, design notes & the asset record | ✅ Available |
+| MCP server — 90 tools incl. text search, native specs with version history, reviews & comments, responsibilities, product/asset/dependency management, model refactoring (move_asset), releases, design notes & the asset record | ✅ Available |
 | Milestone-linked plans with mirrored tasks (mixed mode) | ✅ Available |
 | PR auto-linking (plan-asset PR status refreshed on sync) | ✅ Available |
 | Releases — delivery grouping with per-asset version stamps & derived release notes | ✅ Available |

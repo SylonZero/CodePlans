@@ -6,7 +6,8 @@ import {
   isOrgOwner, isOrgAdmin, canDeleteCodePlan, canDeleteRelease, canDeleteWorkItem, canDeleteTask, canDeleteAsset, canDeleteProduct,
   assertCanWrite, canCreateProductIn, ForbiddenError, VIEW_ONLY_MESSAGE, type WriteTarget,
 } from '@/lib/db/authz'
-import { getWorkItem } from '@/lib/db/queries'
+import { getTasks, getWorkItem } from '@/lib/db/queries'
+import { taskOwner, type TaskOwner } from '@/lib/db/plan-tasks'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { authAdapter } from '@/lib/auth'
@@ -38,6 +39,8 @@ import {
   updateTask,
   updateTaskStatus,
   deleteTask,
+  moveTask,
+  moveTaskAfter,
   addPlanAsset,
   removePlanAsset,
   updatePlanAsset,
@@ -425,8 +428,16 @@ export async function updatePlanAssetAction(codePlanId: string, assetId: string,
 // Tasks
 // ---------------------------------------------------------------------------
 
-export async function createTaskAction(codePlanId: string, formData: FormData) {
-  const authUser = await requireWriter({ codePlanId })
+/** Every page that lists tasks: a work item's show on each plan it is linked to. */
+function revalidateTasks() {
+  revalidatePath('/plans/[id]', 'page')
+  revalidatePath('/plans')
+  revalidatePath('/work-items')
+}
+
+export async function createTaskAction(owner: TaskOwner, formData: FormData) {
+  owner = taskOwner(owner)
+  const authUser = await requireWriter(owner)
 
   const title = formData.get('title') as string
   const description = (formData.get('description') as string) || ''
@@ -438,7 +449,7 @@ export async function createTaskAction(codePlanId: string, formData: FormData) {
   if (assetId) await assertCanWrite(authUser.id, { assetId })
 
   await createTask({
-    codePlanId,
+    ...owner,
     title,
     description,
     priority,
@@ -450,7 +461,20 @@ export async function createTaskAction(codePlanId: string, formData: FormData) {
     endDate: (formData.get('endDate') as string) || undefined,
   }, await currentEditor())
 
-  revalidatePath(`/plans/${codePlanId}`)
+  revalidateTasks()
+}
+
+/** A work item's own tasks, for panels that load them on the client. */
+export async function listWorkItemTasksAction(workItemId: string) {
+  const authUser = await requireUser()
+  return getTasks(authUser.id, { workItemId })
+}
+
+/** Put a task after another in the same list, or first (null). */
+export async function moveTaskAfterAction(id: string, afterTaskId: string | null) {
+  await requireWriter({ taskId: id })
+  await moveTaskAfter(id, afterTaskId, await currentEditor())
+  revalidateTasks()
 }
 
 /**
@@ -493,25 +517,23 @@ export async function updateTaskAction(id: string, formData: FormData) {
   }, await currentEditor()))
   if (blocked) return blocked
 
-  revalidatePath('/plans/[id]', 'page')
-  revalidatePath('/plans')
+  revalidateTasks()
 }
 
 export async function updateTaskStatusAction(id: string, status: 'not_started' | 'in_progress' | 'done') {
   await requireWriter({ taskId: id })
   const blocked = await gated(async () => updateTaskStatus(id, status, await currentEditor()))
   if (blocked) return blocked
-  revalidatePath('/plans/[id]', 'page')
-  revalidatePath('/plans')
+  revalidateTasks()
 }
 
-export async function deleteTaskAction(id: string, planId: string) {
+export async function deleteTaskAction(id: string) {
   const authUser = await requireWriter({ taskId: id })
   if (!(await canDeleteTask(authUser.id, id))) {
     return { error: 'Only the task\'s assignee/creator, or an org owner/admin, can delete it.' }
   }
   await deleteTask(id, await currentEditor())
-  revalidatePath(`/plans/${planId}`)
+  revalidateTasks()
 }
 
 // ---------------------------------------------------------------------------
@@ -1001,23 +1023,22 @@ export async function revokeApiKeyAction(id: string) {
 export async function updateTaskPriorityAction(id: string, priority: 'low' | 'medium' | 'high' | 'critical') {
   await requireWriter({ taskId: id })
   await updateTask(id, { priority }, await currentEditor())
-  revalidatePath('/plans/[id]', 'page')
-  revalidatePath('/plans')
+  revalidateTasks()
 }
 
-export async function moveTaskToPlanAction(id: string, codePlanId: string) {
-  await requireWriter({ taskId: id }, { codePlanId })
-  const { moveTaskToPlan } = await import('@/lib/db/mutations')
-  const blocked = await gated(async () => moveTaskToPlan(id, codePlanId, await currentEditor()))
+/** Give a task to another plan, or to a work item it turns out to be a step of. */
+export async function moveTaskAction(id: string, owner: TaskOwner) {
+  owner = taskOwner(owner)
+  await requireWriter({ taskId: id }, owner)
+  const blocked = await gated(async () => moveTask(id, owner, await currentEditor()))
   if (blocked) return blocked
-  revalidatePath('/plans/[id]', 'page')
-  revalidatePath('/plans')
+  revalidateTasks()
 }
 
 export async function updateTaskAssigneeAction(id: string, assigneeId: string | null) {
   await requireWriter({ taskId: id })
   await updateTask(id, { assigneeId }, await currentEditor())
-  revalidatePath('/plans/[id]', 'page')
+  revalidateTasks()
 }
 
 // ---------------------------------------------------------------------------
