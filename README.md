@@ -47,17 +47,17 @@ CodePlans sits between your issue tracker and your architecture diagram:
 
 ## Product Wiki
 
-**Read the story behind every asset.** Open Wiki in its own browser tab to move
-from the product architecture to a service's specs, design decisions, active
-plans, known issues, and delivery history.
+**See how your product is built, asset by asset.** Open Wiki in its own browser
+tab and start from a map of the product: apps at the top, what they run on at
+the bottom, and lines for what relies on what.
 
-- **Find the detail:** search document bodies and technical identifiers, then narrow by asset, type, status, area, or date.
-- **Read comfortably:** full Markdown documents with tables, code, task lists, section links, and related content alongside.
-- **Follow the evidence:** see authors, edit times, spec revisions, and capability receipts without confusing planned work with shipped versions.
+- **Go inside an asset:** its core features, what uses it and what it relies on, and a work register of bugs, tech debt, features to build, plans in flight and specs. Every item opens the real record.
+- **Follow a feature:** what is next, and every delivery that built it, month by month.
+- **Find anything:** ⌘K jumps to an asset, feature, spec, plan or work item, or searches inside every document.
 
-[![A versioned spec in the Wiki reader, with author details, a GFM lifecycle table, section navigation, and related assets](docs/screenshots/wiki-reader.png)](docs/guides/product-wiki.md)
+[![The Wiki's map of a product: assets in layers, coloured by open work and joined by what relies on what](docs/screenshots/wiki-overview.png)](docs/guides/product-wiki.md)
 
-*Wiki screenshots use a synthetic Atlas demo workspace. [See asset pages and search in the visual tour →](https://sylonzero.github.io/CodePlans/specs.html)*
+*Screenshots come from the demo workspace. [See asset pages, the reader and search in the visual tour →](https://sylonzero.github.io/CodePlans/specs.html)*
 
 Run `pnpm db:migrate` before deploying to apply the additive SQLite/PostgreSQL
 attribution migration. See the [wiki guide](docs/guides/product-wiki.md).
@@ -115,7 +115,7 @@ See the [reviews guide](docs/guides/reviews-and-comments.md), [My Work guide](do
 | Threaded, anchored comments with @mentions on specs, plans, work items, releases & assets | ✅ Available |
 | My Work — needs you / in flight / watching, role lenses & evidence gaps | ✅ Available |
 | Notifications — in-app bell, email (Resend) & Slack webhook, per-event admin rules, email opt-outs & mutes | ✅ Available |
-| Product Wiki — full-window asset reading, searchable documents, contextual links & provenance | ✅ Available |
+| Product Wiki — a map of the product, asset pages with core features and a work register, document readers & ⌘K search | ✅ Available |
 | Shared GFM Markdown — paragraphs, line breaks, tables & task lists across pages and side panels | ✅ Available |
 | AI drafting — release notes & design notes (Anthropic or OpenAI, configured through environment variables) | ✅ Available |
 | AI-assisted effort estimation | 🔜 Planned |
