@@ -84,6 +84,17 @@ items and new specs.
 
 ## Delivery and history
 
+CodePlans answers two questions about a spec's delivery, and gives the same
+answers in the review queue and on an asset's Record tab:
+
+| Question | Answer comes from |
+|---|---|
+| Has the work been delivered? (`deliveryState`) | Code plans linked to the spec as `creates` or `revises`. It is `delivered` once at least one is completed and none is still draft or active |
+| Which version was delivered? | The highest spec version among the deliveries in asset records, whichever plan made them. The Record tab counts only that asset's |
+
+Work can be delivered with no version recorded: the Record tab then says
+"Delivered, version not recorded". Neither answer changes the spec's status.
+
 `graduate_work_item` captures the version of the work item's linked spec as a
 permanent delivery receipt. If multiple specs are linked, supply
 `sourceSpecId` explicitly (the UI prompts for a choice). Re-graduation returns
@@ -91,8 +102,8 @@ the existing receipt. Graduation does not change spec status.
 
 Asset Record keeps `activeSpecs` structurally separate from `capabilities`.
 The former includes draft and active intent, with `currentVersion` and
-`deliveredThroughVersion`. A null delivery version means no capability has
-confirmed this spec; a lower version identifies an unconfirmed revision.
+`deliveredThroughVersion`. A null delivery version means no delivery on this
+asset recorded one; a lower version identifies an unconfirmed revision.
 The highest pinned version includes historical/tombstoned capabilities as a
 record of delivery, not a claim that a removed feature still exists.
 

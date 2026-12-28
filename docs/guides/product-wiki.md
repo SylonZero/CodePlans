@@ -26,7 +26,7 @@ remain useful through their description, references, and dependencies.
 
 Each asset page assembles:
 
-- Recorded capabilities and their delivery receipts.
+- Core features. Open one to see every delivery that built it.
 - Draft and active specs, with current versions and confirmed-version gaps.
 - Asset notes and design decisions.
 - Draft/active plans, known issues, and tech debt.
@@ -93,10 +93,10 @@ revision archive.
 
 Only a **shipped release's explicit asset stamp** supplies the current shipped
 asset version. Version numbers in document titles do not. Completed plans,
-resolved work items, recorded capabilities, and shipped releases remain distinct.
-An empty capability register means no capabilities have been recorded yet.
-Spec receipts preserve the version confirmed for a capability, including
-historical removed capabilities; they do not assert that every spec requirement
+resolved work items, core features, and shipped releases remain distinct.
+An empty Core features section means none have been recorded yet.
+Spec receipts preserve the version confirmed for a core feature, including
+removed ones; they do not assert that every spec requirement
 shipped. Historical spec bodies remain outside Native Spec v1.
 
 Spec association/revision events are grouped by asset, day, and event kind in

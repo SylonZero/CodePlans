@@ -4,6 +4,7 @@ import { requireSpec, reviseSpec, specAssetAnchors, refreshSpecAssetLinks, audit
 import { logAudit } from './audit'
 import { bumpPlanRevision, decisionIsCurrent, lastApprovedVersion, onSubjectRevised, subjectVersion } from './review-state'
 import { assertActivationAllowed, assertTaskCanStart } from './workflow'
+import { receiptText, refreshReceipts } from './capability-deliveries'
 import { ownedBy, taskOwner, type TaskOwner } from './plan-tasks'
 import { placeTask, renumber, sortTasks } from '@/lib/task-order'
 import { ForbiddenError, canEditProduct, productIdFor } from './authz'
@@ -26,6 +27,7 @@ import {
   releaseAssets,
   assetDesignLog,
   assetCapabilities,
+  assetCapabilityDeliveries,
   specs,
   specLinks,
 } from './schema'
@@ -1065,6 +1067,7 @@ export async function updateRelease(id: string, data: UpdateReleaseData, actor?:
   if (data.status && data.status !== 'shipped') patch.shippedAt = null
   const [release] = await db.update(releases).set(patch).where(eq(releases.id, id)).returning()
   if (release) {
+    if (data.status || data.name) await refreshReceipts({ releaseId: id })
     const event = data.status === 'shipped' ? 'shipped' : data.status ? 'status_changed' : 'updated'
     await logAudit({ entityType: 'release', entityId: release.id, event, actor, payload: { name: release.name, status: data.status } })
   }
@@ -1084,6 +1087,7 @@ export async function attachPlanToRelease(codePlanId: string, releaseId: string,
     .set({ releaseId, ...editedBy(actor), updatedAt: new Date() })
     .where(eq(codePlans.id, codePlanId))
     .returning()
+  if (plan) await refreshReceipts({ codePlanId })
   if (plan) await logAudit({ entityType: 'release', entityId: releaseId, event: 'plan_attached', actor, payload: { planId: codePlanId, planTitle: plan.title } })
   return plan ?? null
 }
@@ -1095,6 +1099,7 @@ export async function detachPlanFromRelease(codePlanId: string, actor?: Artifact
     .set({ releaseId: null, ...editedBy(actor), updatedAt: new Date() })
     .where(eq(codePlans.id, codePlanId))
     .returning()
+  if (plan && existing?.releaseId) await refreshReceipts({ codePlanId })
   if (plan && existing?.releaseId) await logAudit({ entityType: 'release', entityId: existing.releaseId, event: 'plan_detached', actor, payload: { planId: codePlanId, planTitle: plan.title } })
   return plan ?? null
 }
@@ -1119,6 +1124,7 @@ export async function setReleaseAsset(releaseId: string, assetId: string, data: 
       .values({ releaseId, assetId, version: data.version ?? null, notes: data.notes ?? null })
       .returning()
   }
+  if (data.version !== undefined) await refreshReceipts({ releaseId })
   if (row && data.version) await logAudit({ entityType: 'release', entityId: releaseId, event: 'asset_versioned', actor, payload: { assetId, version: data.version } })
   return row
 }
@@ -1128,6 +1134,7 @@ export async function removeReleaseAsset(releaseId: string, assetId: string, act
     .delete(releaseAssets)
     .where(and(eq(releaseAssets.releaseId, releaseId), eq(releaseAssets.assetId, assetId)))
     .returning({ id: releaseAssets.id })
+  if (deleted) await refreshReceipts({ releaseId })
   if (deleted) await logAudit({ entityType: 'release', entityId: releaseId, event: 'asset_removed', actor, payload: { assetId } })
   return deleted ?? null
 }
@@ -1203,12 +1210,6 @@ export async function deleteDesignNote(id: string, actor?: ArtifactActor) {
 // ---------------------------------------------------------------------------
 
 /**
- * Graduate a resolved feature/enhancement work item into its asset's record.
- * Captures the lineage chain (work item → first linked plan → that plan's
- * release) as FKs plus originSummary text that survives FK nulling. Idempotent
- * per work item (partial unique index on originWorkItemId).
- */
-/**
  * Which version of a spec a delivery should pin by default: the current one
  * when an approval still covers its content, otherwise the latest approved
  * version (the agreed intent the work was built against), otherwise the
@@ -1225,8 +1226,41 @@ async function defaultPinnedVersions(workItemId: string) {
   return pins
 }
 
-export async function graduateWorkItem(workItemId: string, sourceSpecId?: string, actor?: ArtifactActor, opts: { sourceSpecVersion?: number } = {}) {
+/**
+ * The plan that delivered a work item: the linked plan completed last, or
+ * failing that one that is still going. Cancelled plans delivered nothing.
+ */
+function deliveringPlan<P extends { status: string; updatedAt: Date }>(plans: P[]): P | undefined {
+  const newest = (status: string) => plans.filter((p) => p.status === status).sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0]
+  return newest('completed') ?? newest('active') ?? newest('draft')
+}
+
+/** Another delivery of the same work item got there first; its transaction rolls back. */
+class AlreadyRecordedError extends Error {}
+
+type GraduateOptions = {
+  sourceSpecVersion?: number
+  /** Add the delivery to this active capability on the item's asset instead of creating one. */
+  capabilityId?: string
+  /** One line saying what the delivery added. Defaults to the item's title. */
+  summary?: string
+}
+
+/**
+ * Record a resolved feature/enhancement in its asset's record: as a new
+ * capability it introduced, or as an improvement to an existing one. The
+ * delivery keeps the work item, the plan that delivered it and the spec
+ * version. Idempotent per work item: an item backs at most one capability.
+ */
+export async function graduateWorkItem(workItemId: string, sourceSpecId?: string, actor?: ArtifactActor, opts: GraduateOptions = {}) {
   const approvedPins = await defaultPinnedVersions(workItemId)
+  const recorded = async (conn: Pick<typeof db, 'select'>) => {
+    const [row] = await conn.select({ capability: assetCapabilities, delivery: assetCapabilityDeliveries }).from(assetCapabilityDeliveries)
+      .innerJoin(assetCapabilities, eq(assetCapabilityDeliveries.capabilityId, assetCapabilities.id))
+      .where(eq(assetCapabilityDeliveries.workItemId, workItemId))
+    return row ? { ...row, existed: true as const } : null
+  }
+
   const result = await db.transaction(async (tx) => {
     const item = await tx.query.workItems.findFirst({ where: eq(workItems.id, workItemId) })
     if (!item) return { error: 'Work item not found' as const }
@@ -1236,10 +1270,8 @@ export async function graduateWorkItem(workItemId: string, sourceSpecId?: string
     }
     if (!item.assetId) return { error: 'Work item has no asset — set one before graduating' as const }
 
-    const existing = await tx.query.assetCapabilities.findFirst({
-      where: eq(assetCapabilities.originWorkItemId, workItemId),
-    })
-    if (existing) return { capability: existing, existed: true as const }
+    const existing = await recorded(tx)
+    if (existing) return existing
 
     const linkedSpecs = await tx.select({ spec: specs }).from(specLinks)
       .innerJoin(specs, eq(specLinks.specId, specs.id))
@@ -1252,52 +1284,82 @@ export async function graduateWorkItem(workItemId: string, sourceSpecId?: string
     }
     const pinnedVersion = sourceSpec ? opts.sourceSpecVersion ?? approvedPins.get(sourceSpec.id) ?? sourceSpec.version : undefined
 
-    const link = await tx.query.workItemCodePlans.findFirst({
-      where: eq(workItemCodePlans.workItemId, workItemId),
-    })
-    const plan = link
-      ? await tx.query.codePlans.findFirst({ where: eq(codePlans.id, link.codePlanId) })
+    let capability = opts.capabilityId
+      ? await tx.query.assetCapabilities.findFirst({ where: eq(assetCapabilities.id, opts.capabilityId) })
       : undefined
+    if (opts.capabilityId && (!capability || capability.assetId !== item.assetId || capability.status !== 'active')) {
+      return { error: 'capabilityId must be an active capability on the work item\'s asset' as const }
+    }
+
+    const linkedPlans = await tx.select({ plan: codePlans }).from(workItemCodePlans)
+      .innerJoin(codePlans, eq(workItemCodePlans.codePlanId, codePlans.id))
+      .where(eq(workItemCodePlans.workItemId, workItemId))
+    const plan = deliveringPlan(linkedPlans.map((r) => r.plan))
     const release = plan?.releaseId
       ? await tx.query.releases.findFirst({ where: eq(releases.id, plan.releaseId) })
       : undefined
-    const stamp = release && item.assetId
+    const stamp = release
       ? await tx.query.releaseAssets.findFirst({
           where: and(eq(releaseAssets.releaseId, release.id), eq(releaseAssets.assetId, item.assetId)),
         })
       : undefined
+    const originSummary = receiptText({ item: `WI: ${item.title}`, plan: plan?.title, release: release?.name, version: stamp?.version })
 
-    const summaryParts = [`WI: ${item.title}`]
-    if (plan) summaryParts.push(`Plan: ${plan.title}`)
-    if (release) summaryParts.push(stamp?.version ? `${release.name} (${stamp.version})` : release.name)
-
-    const [capability] = await tx
-      .insert(assetCapabilities)
+    const kind = capability ? 'improved' as const : 'introduced' as const
+    if (!capability) {
+      ;[capability] = await tx
+        .insert(assetCapabilities)
+        .values({
+          ...createdBy(actor),
+          assetId: item.assetId,
+          title: item.title,
+          description: item.description,
+          area: item.area ?? undefined,
+          source: 'graduated',
+          // Only the previous release reads these; the delivery below is the receipt.
+          sourceSpecId: sourceSpec?.id,
+          sourceSpecVersion: pinnedVersion,
+          originWorkItemId: item.id,
+          originCodePlanId: plan?.id,
+          originReleaseId: release?.id,
+          originSummary,
+        })
+        .onConflictDoNothing()
+        .returning()
+      if (!capability) throw new AlreadyRecordedError()
+    }
+    const [delivery] = await tx
+      .insert(assetCapabilityDeliveries)
       .values({
         ...createdBy(actor),
-        assetId: item.assetId,
-        title: item.title,
-        description: item.description,
-        area: item.area ?? undefined,
-        source: 'graduated',
-        sourceSpecId: sourceSpec?.id,
-        sourceSpecVersion: pinnedVersion,
-        originWorkItemId: item.id,
-        originCodePlanId: plan?.id,
-        originReleaseId: release?.id,
-        originSummary: summaryParts.join(' · '),
+        capabilityId: capability.id,
+        workItemId: item.id,
+        codePlanId: plan?.id,
+        kind,
+        summary: opts.summary?.trim() || item.title,
+        specId: sourceSpec?.id,
+        specVersion: pinnedVersion,
+        originSummary,
       })
       .onConflictDoNothing()
       .returning()
-    if (!capability) {
-      const existing = await tx.query.assetCapabilities.findFirst({ where: eq(assetCapabilities.originWorkItemId, workItemId) })
-      if (!existing) throw new Error('Graduation conflicted; retry')
-      return { capability: existing, existed: true as const }
+    if (!delivery) throw new AlreadyRecordedError()
+    if (kind === 'improved') {
+      ;[capability] = await tx.update(assetCapabilities).set({ ...editedBy(actor), updatedAt: new Date() })
+        .where(eq(assetCapabilities.id, capability.id)).returning()
     }
-    return { capability, existed: false as const }
+    return { capability, delivery, existed: false as const }
+  }).catch(async (e) => {
+    const existing = e instanceof AlreadyRecordedError ? await recorded(db) : null
+    if (!existing) throw e
+    return existing
   })
   if (!('error' in result) && !result.existed) {
-    await logAudit({ entityType: 'asset', entityId: result.capability.assetId, event: 'capability_graduated', actor, payload: { title: result.capability.title } })
+    await logAudit({
+      entityType: 'asset', entityId: result.capability.assetId, actor,
+      event: result.delivery.kind === 'improved' ? 'capability_improved' : 'capability_graduated',
+      payload: { title: result.capability.title, capabilityId: result.capability.id, workItemId, summary: result.delivery.summary },
+    })
   }
   return result
 }

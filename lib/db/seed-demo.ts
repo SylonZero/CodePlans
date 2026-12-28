@@ -27,6 +27,7 @@ import {
   releaseAssets,
   assetDesignLog,
   assetCapabilities,
+  assetCapabilityDeliveries,
   syncLog,
 } from './schema'
 import { eq, inArray } from 'drizzle-orm'
@@ -932,6 +933,7 @@ async function seed() {
       await db.update(assetCapabilities)
         .set({ createdAt: g.createdAt, updatedAt: g.createdAt, ...(g.verifiedAt ? { verifiedAt: g.verifiedAt } : {}) })
         .where(eq(assetCapabilities.id, result.capability.id))
+      await db.update(assetCapabilityDeliveries).set({ createdAt: g.createdAt }).where(eq(assetCapabilityDeliveries.capabilityId, result.capability.id))
       console.log(`  graduated: ${result.capability.title}`)
     } else {
       console.log(`  capability exists: ${result.capability.title}`)

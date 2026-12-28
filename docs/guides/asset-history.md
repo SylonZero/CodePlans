@@ -65,7 +65,14 @@ replaces a spec body, and a failed revision rolls back the note too.
 ## History and Record
 
 History is the diary. [Asset Record](../specs/asset-record-spec.md) shows
-capabilities graduated from delivered work, each with its original delivery
-receipt. Its separate Active Specs section compares current spec versions
-with versions confirmed by delivery. Agent-driven reconciliation against the
+what the asset does now, under **Core features**. Each lists the deliveries that
+built it: the work item that introduced it, then any that improved it.
+
+When a feature or enhancement is resolved, the Record tab offers to add it. Say
+whether it is a new core feature or improves one already there. An improvement
+adds a line to that feature and leaves its title and description alone.
+
+A delivery's release follows its plan, so attaching the plan to a release later
+fills it in. A separate section compares current spec versions with versions
+confirmed by delivery. Agent-driven reconciliation against the
 code is a future extension.

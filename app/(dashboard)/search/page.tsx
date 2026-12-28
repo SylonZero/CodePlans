@@ -107,7 +107,7 @@ export default async function SearchPage({ searchParams }: Props) {
           Press <kbd className="rounded border bg-muted px-1">/</kbd> anywhere to search.
           {q && (
             <>
-              {' '}For design decisions, capabilities and filters by asset or date,{' '}
+              {' '}For design decisions, core features and filters by asset or date,{' '}
               <Link href={`/wiki?q=${encodeURIComponent(q)}`} className="font-medium text-primary hover:underline">search the Product Wiki</Link>.
             </>
           )}

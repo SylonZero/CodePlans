@@ -22,6 +22,8 @@ import {
 } from './schema'
 import { effectiveLayer } from '@/lib/types'
 import { openReviewStates } from './reviews'
+import { deliveriesOf } from './capability-deliveries'
+import { deletedReceipt } from '@/lib/capability-receipt'
 import {
   type WikiData,
   type WikiDocument,
@@ -111,6 +113,7 @@ export const getWikiProduct = cache(
               .where(inArray(specEvents.assetId, aids))
           : [],
       ])
+    const deliveries = await deliveriesOf(caps.map((c) => c.id))
     const allRows = [
       ...assetRows,
       ...specRows,
@@ -327,7 +330,8 @@ export const getWikiProduct = cache(
         ],
         editUrl: `/assets/${n.assetId}`,
       })
-    for (const c of caps)
+    for (const c of caps) {
+      const built = deliveries.get(c.id)!
       push({
         key: `capability:${c.id}`,
         id: c.id,
@@ -340,13 +344,36 @@ export const getWikiProduct = cache(
         ...meta(c),
         associations: direct(c.assetId),
         related: [
-          ...(c.sourceSpecId ? [`spec:${c.sourceSpecId}`] : []),
-          ...(c.originWorkItemId ? [`work-item:${c.originWorkItemId}`] : []),
-          ...(c.originCodePlanId ? [`plan:${c.originCodePlanId}`] : []),
-          ...(c.originReleaseId ? [`release:${c.originReleaseId}`] : []),
+          ...new Set(
+            built.flatMap((d) => [
+              ...(d.specId ? [`spec:${d.specId}`] : []),
+              ...(d.workItemId ? [`work-item:${d.workItemId}`] : []),
+              ...(d.codePlanId ? [`plan:${d.codePlanId}`] : []),
+              ...(d.releaseId ? [`release:${d.releaseId}`] : []),
+            ]),
+          ),
         ],
+        deliveries: built.map((d) => ({
+          id: d.id,
+          kind: d.kind,
+          summary: d.summary,
+          receipt: deletedReceipt(d) ?? undefined,
+          date: d.createdAt,
+          workItemKey: d.workItemId && `work-item:${d.workItemId}`,
+          planKey: d.codePlanId && `plan:${d.codePlanId}`,
+          planTitle: d.codePlanTitle,
+          releaseKey: d.releaseId && `release:${d.releaseId}`,
+          release:
+            d.releaseName &&
+            (d.releaseVersion
+              ? `${d.releaseName} (${d.releaseVersion})`
+              : d.releaseName),
+          specKey: d.specId && `spec:${d.specId}`,
+          specVersion: d.specVersion,
+        })),
         editUrl: `/assets/${c.assetId}`,
       })
+    }
     for (const r of releaseRows)
       push({
         key: `release:${r.id}`,
@@ -498,15 +525,18 @@ export const getWikiProduct = cache(
         .sort((a, b) => a.name.localeCompare(b.name)),
       dependencies: edges,
       activity: activity.sort((a, b) => b.date.localeCompare(a.date)),
-      receipts: caps
-        .filter((c) => c.sourceSpecId && c.sourceSpecVersion)
-        .map((c) => ({
-          assetId: c.assetId,
-          specId: c.sourceSpecId!,
-          version: c.sourceSpecVersion!,
-          capabilityKey: `capability:${c.id}`,
-          removed: c.status === 'removed',
-        })),
+      receipts: caps.flatMap((c) =>
+        deliveries
+          .get(c.id)!
+          .filter((d) => d.specId && d.specVersion)
+          .map((d) => ({
+            assetId: c.assetId,
+            specId: d.specId!,
+            version: d.specVersion!,
+            capabilityKey: `capability:${c.id}`,
+            removed: c.status === 'removed',
+          })),
+      ),
     }
   },
 )

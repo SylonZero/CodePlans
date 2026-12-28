@@ -148,12 +148,12 @@ export function AssetReader({
   const sections = [
     {
       id: 'capabilities',
-      title: 'Recorded capabilities',
+      title: 'Core features',
       docs: docs.filter(
         (d) => d.kind === 'capability' && d.status === 'active',
       ),
       empty:
-        'No capabilities recorded yet. Completed work and release status are listed separately below.',
+        'No core features recorded yet. Completed work and release status are listed separately below.',
     },
     {
       id: 'specs',
@@ -285,7 +285,7 @@ export function AssetReader({
             {s.id === 'specs' && s.docs.length > 0 && (
               <p className="wiki-caption">
                 Drafts and active specs describe intent. A delivery receipt
-                confirms a version for a capability, not every requirement in
+                confirms a version for a core feature, not every requirement in
                 the document.
               </p>
             )}
@@ -304,7 +304,7 @@ export function AssetReader({
               ) && (
                 <details className="wiki-receipts">
                   <summary>
-                    Spec versions confirmed by capability receipts
+                    Spec versions confirmed by delivery receipts
                   </summary>
                   {s.docs.map((d) => {
                     const receipts = data.receipts.filter(
@@ -317,7 +317,7 @@ export function AssetReader({
                         </Link>
                         : current v{d.version} · highest recorded receipt v
                         {Math.max(...receipts.map((r) => r.version))} (includes
-                        removed capabilities)
+                        removed core features)
                       </p>
                     ) : null
                   })}
@@ -384,9 +384,14 @@ export function DocumentReader({
         .filter((d) => d.kind === 'spec' && d.sourceUrl && !d.supersedes)
         .map((d) => [sourceKey(d.sourceUrl!), d.id]),
     )
-  const receipts = data.receipts.filter(
-    (r) => r.specId === doc.id || r.capabilityKey === doc.key,
-  )
+  // One line per capability and version, however many deliveries named it.
+  const receipts = [
+    ...new Map(
+      data.receipts
+        .filter((r) => r.specId === doc.id)
+        .map((r) => [`${r.capabilityKey}:${r.version}`, r]),
+    ).values(),
+  ]
   return (
     <div className="wiki-reading-layout">
       <article>
@@ -475,17 +480,66 @@ export function DocumentReader({
         ) : (
           <p className="wiki-empty">No document body recorded.</p>
         )}
-        {receipts.length > 0 && (
+        {!!doc.deliveries?.length && (
+          <section className="wiki-section">
+            <h2>Deliveries</h2>
+            <ol className="wiki-timeline">
+              {doc.deliveries.map((d) => (
+                <li key={d.id}>
+                  <strong>
+                    {d.kind === 'introduced' ? 'Introduced' : 'Improved'}
+                  </strong>{' '}
+                  {d.workItemKey ? (
+                    <Link href={wikiHref(slug, { doc: d.workItemKey })}>
+                      {d.summary}
+                    </Link>
+                  ) : (
+                    d.summary
+                  )}
+                  <div className="wiki-meta">
+                    <WikiTime value={d.date} />
+                    {d.planKey && (
+                      <>
+                        {' · '}
+                        <Link href={wikiHref(slug, { doc: d.planKey })}>
+                          {d.planTitle}
+                        </Link>
+                      </>
+                    )}
+                    {d.releaseKey && (
+                      <>
+                        {' · '}
+                        <Link href={wikiHref(slug, { doc: d.releaseKey })}>
+                          {d.release}
+                        </Link>
+                      </>
+                    )}
+                    {d.specKey && (
+                      <>
+                        {' · '}
+                        <Link href={wikiHref(slug, { doc: d.specKey })}>
+                          Spec{d.specVersion ? ` v${d.specVersion}` : ''}
+                        </Link>
+                      </>
+                    )}
+                    {d.receipt && ` · ${d.receipt}`}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
+        {doc.kind === 'spec' && receipts.length > 0 && (
           <section className="wiki-section">
             <h2>Delivery receipts</h2>
             {receipts.map((r) => (
-              <p key={r.capabilityKey}>
+              <p key={`${r.capabilityKey}:${r.version}`}>
                 <Link href={wikiHref(slug, { doc: r.capabilityKey })}>
                   {data.documents.find((d) => d.key === r.capabilityKey)?.title}
                 </Link>{' '}
                 · spec v{r.version} ·{' '}
                 {data.assets.find((a) => a.id === r.assetId)?.name}
-                {r.removed ? ' · capability removed' : ''}
+                {r.removed ? ' · removed since' : ''}
               </p>
             ))}
             <p className="wiki-caption">

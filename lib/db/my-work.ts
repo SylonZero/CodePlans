@@ -1,7 +1,7 @@
-import { and, desc, eq, gt, inArray, isNull, notInArray } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, isNotNull, isNull, notInArray, sql } from 'drizzle-orm'
 import { db } from './index'
 import {
-  assetCapabilities, assetDependencies, assets, codePlanAssets, codePlans, products, releaseAssets, releases, reviewParticipants, reviews,
+  assetCapabilities, assetCapabilityDeliveries, assetDependencies, assets, codePlanAssets, codePlans, products, releaseAssets, releases, reviewParticipants, reviews,
   specLinks, specRevisions, specs, syncLog, workItemCodePlans, workItems,
 } from './schema'
 import { productAccessWhere, getTasks, getOwnedAssets, type OwnedAsset } from './queries'
@@ -341,17 +341,20 @@ async function lensPanels(userId: string, productIds: string[], productName: Map
   const panels: MyWork['panels'] = { ownedAssets: [], staleDeliveries: [], reviewQueue: [], coordination: [], unlinkedSpecs: [], plansAtRisk: [], releaseReadiness: [], mergedNotShipped: [] }
   const today = new Date().toISOString().slice(0, 10)
 
-  // Code owner: my assets, and delivered capabilities pinned behind the spec's approved version.
+  // Code owner: my assets, and capabilities whose newest delivery of a spec is behind its approved version.
   if (ctx.ownedAssetIds.length) {
     panels.ownedAssets = await getOwnedAssets(userId, { productId: ctx.opts.productId })
-    const caps = await db.select({ cap: assetCapabilities, assetName: assets.name, spec: specs }).from(assetCapabilities)
-      .innerJoin(assets, eq(assetCapabilities.assetId, assets.id)).innerJoin(specs, eq(assetCapabilities.sourceSpecId, specs.id))
-      .where(and(inArray(assetCapabilities.assetId, ctx.ownedAssetIds), eq(assetCapabilities.status, 'active')))
-    for (const { cap, assetName, spec } of caps) {
-      const approved = await lastApprovedVersion('spec', spec.id)
-      if (approved !== null && cap.sourceSpecVersion !== null && cap.sourceSpecVersion < approved) {
-        panels.staleDeliveries.push({ capabilityId: cap.id, title: cap.title, assetId: cap.assetId, assetName, specId: spec.id, specTitle: spec.title, pinned: cap.sourceSpecVersion, approved })
-      }
+    const pinned = await db.select({
+      capabilityId: assetCapabilities.id, title: assetCapabilities.title, assetId: assetCapabilities.assetId, assetName: assets.name,
+      specId: specs.id, specTitle: specs.title, pinned: sql<number>`CAST(max(${assetCapabilityDeliveries.specVersion}) AS INTEGER)`,
+    }).from(assetCapabilityDeliveries)
+      .innerJoin(assetCapabilities, eq(assetCapabilityDeliveries.capabilityId, assetCapabilities.id))
+      .innerJoin(assets, eq(assetCapabilities.assetId, assets.id)).innerJoin(specs, eq(assetCapabilityDeliveries.specId, specs.id))
+      .where(and(inArray(assetCapabilities.assetId, ctx.ownedAssetIds), eq(assetCapabilities.status, 'active'), isNotNull(assetCapabilityDeliveries.specVersion)))
+      .groupBy(assetCapabilities.id, assetCapabilities.title, assetCapabilities.assetId, assets.name, specs.id, specs.title)
+    for (const row of pinned) {
+      const approved = await lastApprovedVersion('spec', row.specId)
+      if (approved !== null && row.pinned < approved) panels.staleDeliveries.push({ ...row, approved })
     }
   }
 

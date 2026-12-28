@@ -40,7 +40,7 @@ Developer, Code owner, Architect and Eng manager. A lens puts its items first
 
 | Lens | Panels |
 |---|---|
-| Code owner | Assets you own; capabilities delivered against an older spec version than the approved one |
+| Code owner | Assets you own; core features whose newest delivery of a spec is behind its approved version |
 | Architect | Reviews in your area; plans with the most coordination (assets, repositories, dependencies between them); active specs linked to nothing |
 | Eng manager | Plans at risk (deadline within a week with open tasks); release readiness (open plans, assets missing a version); work merged or completed but not shipped |
 

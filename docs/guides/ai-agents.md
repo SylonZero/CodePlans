@@ -170,14 +170,15 @@ commit together with cross-linked History events. Notes show an agent badge
 in the UI, attributed to the key's owner.
 
 **Learning what an asset does today** — `get_asset_record` returns the
-capabilities register (each claim carrying its delivery lineage), open known
-issues, the debt register, graduation candidates, and a separate `activeSpecs`
+capabilities register (each with the `deliveries` that introduced and improved
+it, and the release each one's plan is in now), open known issues, the debt register, graduation candidates, and a separate `activeSpecs`
 collection. After resolving a feature or enhancement, `graduate_work_item`
 promotes it into the capabilities register and pins its linked spec's current
 version. Supply `sourceSpecId` when several specs are linked. Re-graduation
 returns the original receipt. Compare each active spec's `currentVersion`
-with `deliveredThroughVersion` to see revisions not yet confirmed by delivery;
-null means no delivery receipt exists. Specs remain design intent and never
+with `deliveredThroughVersion` to see revisions not yet confirmed by delivery.
+Null means no delivery on this asset recorded a version; `deliveryState` says
+whether the work itself is delivered. Specs remain design intent and never
 become capabilities merely because they were linked. See the
 [native specs guide](using-specs.md).
 

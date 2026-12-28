@@ -5,6 +5,10 @@
 > shipped. Continues the v0.4.x line. Companion to `design-spec-v3.md`; reuses the
 > existing data layer, access model, and MCP conventions unchanged.
 
+> **Update (2026-12):** the single receipt in §5.1 is now a list of deliveries
+> (`asset_capability_deliveries`), so later work can improve a capability. See
+> `docs/app-spec.md` for the current schema.
+
 ---
 
 ## 1. Purpose & Positioning

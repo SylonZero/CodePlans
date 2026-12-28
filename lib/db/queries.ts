@@ -1,4 +1,6 @@
 import { getAssetSpecs } from './specs'
+import { deliveriesOf, type CapabilityDelivery } from './capability-deliveries'
+import { specDeliveries, type DeliveryState } from './review-state'
 import type { DesignNotePattern } from '@/lib/review-metadata'
 import { countsTowardProgress, itemTaskCounts, planTaskCounts, planTaskRows, planWorkItems, shownOnPlan, sortPlanTasks, unplannedWorkItemCount } from './plan-tasks'
 import { sortTasks } from '@/lib/task-order'
@@ -1841,6 +1843,7 @@ function activityPresentation(entityType: string, event: string, payload: Record
     if (event === 'created') return { type: 'asset_added', title: 'added an asset' }
     if (event === 'deleted') return { type: 'asset_added', title: 'deleted an asset' }
     if (event === 'capability_graduated') return { type: 'item_resolved', title: 'graduated a capability into an asset record' }
+    if (event === 'capability_improved') return { type: 'item_resolved', title: 'added a delivery to a capability in an asset record' }
     if (event === 'capability_removed') return { type: 'item_updated', title: 'removed a capability from an asset record' }
     return null
   }
@@ -2308,6 +2311,9 @@ export type AssetCapability = {
   area?: string
   status: 'active' | 'removed'
   source: 'graduated' | 'reconciled'
+  /** Everything that built this capability, oldest first. */
+  deliveries: CapabilityDelivery[]
+  /** sourceSpec* and origin* describe the delivery that introduced it. */
   sourceSpecId?: string
   sourceSpecVersion?: number
   originSummary: string
@@ -2322,6 +2328,7 @@ export type AssetCapability = {
 export type GraduationCandidate = {
   workItemId: string
   title: string
+  area?: string
   type: WorkItemType
   resolvedAt: string
 }
@@ -2329,7 +2336,11 @@ export type GraduationCandidate = {
 export type AssetRecord = {
   /** Spec intent is separate from delivered capability claims. null means no delivery confirmed. */
   activeSpecs: { specId: string; specTitle: string; specType: string; area: string | null;
-    currentVersion: number; deliveredThroughVersion: number | null; status: string }[]
+    currentVersion: number; status: string
+    /** The newest version a delivery on this asset names. Null means none recorded one, even if deliveryState is delivered. */
+    deliveredThroughVersion: number | null
+    /** Where the work stands across every plan that creates or revises the spec, as in the review queue. */
+    deliveryState: DeliveryState }[]
   capabilities: AssetCapability[]
   /** Derived: the asset's open bug/ux items. */
   knownIssues: ReleaseWorkItemRow[]
@@ -2375,6 +2386,7 @@ export async function getAssetRecord(assetId: string, userId: string): Promise<A
         status: workItems.status,
         severity: workItems.severity,
         assetId: workItems.assetId,
+        area: workItems.area,
         updatedAt: workItems.updatedAt,
       })
       .from(workItems)
@@ -2402,7 +2414,11 @@ export async function getAssetRecord(assetId: string, userId: string): Promise<A
   }
 
   const linkedSpecs = await getAssetSpecs(assetId, userId)
-  const graduated = new Set(capRows.map((c) => c.originWorkItemId).filter(Boolean))
+  const [deliveries, specStates] = await Promise.all([
+    deliveriesOf(capRows.map((c) => c.id)),
+    specDeliveries(linkedSpecs.map((s) => s.id), assetId),
+  ])
+  const recorded = new Set([...deliveries.values()].flat().map((d) => d.workItemId))
   const openStatuses = ['open', 'planned', 'in_progress']
   const severityRank: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 }
 
@@ -2413,27 +2429,32 @@ export async function getAssetRecord(assetId: string, userId: string): Promise<A
 
   return {
     activeSpecs: linkedSpecs.filter((s) => s.status === 'active' || s.status === 'draft').map((s) => {
-      const delivered = capRows.filter((c) => c.sourceSpecId === s.id && c.sourceSpecVersion !== null).map((c) => c.sourceSpecVersion!)
+      const { deliveryState, pinnedVersion } = specStates.get(s.id)!
       return { specId: s.id, specTitle: s.title, specType: s.specType, area: s.area, status: s.status,
-        currentVersion: s.version, deliveredThroughVersion: delivered.length ? Math.max(...delivered) : null }
+        currentVersion: s.version, deliveredThroughVersion: pinnedVersion, deliveryState }
     }),
-    capabilities: capRows.map((c) => ({
-      id: c.id,
-      title: c.title,
-      description: c.description,
-      area: c.area ?? undefined,
-      status: c.status as 'active' | 'removed',
-      source: c.source as 'graduated' | 'reconciled',
-      originSummary: c.originSummary,
-      sourceSpecId: c.sourceSpecId ?? undefined,
-      sourceSpecVersion: c.sourceSpecVersion ?? undefined,
-      originWorkItemId: c.originWorkItemId ?? undefined,
-      originCodePlanId: c.originCodePlanId ?? undefined,
-      originReleaseId: c.originReleaseId ?? undefined,
-      verifiedAt: c.verifiedAt?.toISOString(),
-      removedAt: c.removedAt?.toISOString(),
-      createdAt: c.createdAt.toISOString(),
-    })),
+    capabilities: capRows.map((c) => {
+      const built = deliveries.get(c.id)!
+      const introduced = built.find((d) => d.kind === 'introduced')
+      return {
+        id: c.id,
+        title: c.title,
+        description: c.description,
+        area: c.area ?? undefined,
+        status: c.status as 'active' | 'removed',
+        source: c.source as 'graduated' | 'reconciled',
+        deliveries: built,
+        originSummary: introduced?.originSummary ?? '',
+        sourceSpecId: introduced?.specId,
+        sourceSpecVersion: introduced?.specVersion,
+        originWorkItemId: introduced?.workItemId,
+        originCodePlanId: introduced?.codePlanId,
+        originReleaseId: introduced?.releaseId,
+        verifiedAt: c.verifiedAt?.toISOString(),
+        removedAt: c.removedAt?.toISOString(),
+        createdAt: c.createdAt.toISOString(),
+      }
+    }),
     knownIssues: itemRows
       .filter((r) => (r.type === 'bug' || r.type === 'ux') && openStatuses.includes(r.status))
       .sort((a, b) => severityRank[a.severity] - severityRank[b.severity])
@@ -2443,9 +2464,9 @@ export async function getAssetRecord(assetId: string, userId: string): Promise<A
       .sort((a, b) => severityRank[a.severity] - severityRank[b.severity])
       .map(toRow),
     candidates: itemRows
-      .filter((r) => (r.type === 'feature' || r.type === 'enhancement') && r.status === 'resolved' && !graduated.has(r.id))
+      .filter((r) => (r.type === 'feature' || r.type === 'enhancement') && r.status === 'resolved' && !recorded.has(r.id))
       .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
-      .map((r) => ({ workItemId: r.id, title: r.title, type: r.type, resolvedAt: r.updatedAt.toISOString() })),
+      .map((r) => ({ workItemId: r.id, title: r.title, area: r.area ?? undefined, type: r.type, resolvedAt: r.updatedAt.toISOString() })),
     patterns,
   }
 }

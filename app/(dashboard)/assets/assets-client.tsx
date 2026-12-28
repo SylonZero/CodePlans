@@ -223,7 +223,7 @@ function AssetGrid({ assets }: { assets: AssetInventoryRow[] }) {
                     <Wrench className="h-3 w-3" /> {a.openDebtCount} debt
                   </span>
                   <span className="flex items-center gap-1">
-                    <BadgeCheck className="h-3 w-3" /> {a.capabilityCount} capabilities
+                    <BadgeCheck className="h-3 w-3" /> {a.capabilityCount} core feature{a.capabilityCount === 1 ? '' : 's'}
                   </span>
                 </div>
 
