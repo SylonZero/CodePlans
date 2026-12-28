@@ -111,7 +111,7 @@ on the default branch and proposes one of these for each core feature:
 
 It also proposes core features the record is missing, and matches delivered
 items to them. For an asset with an empty record it drafts about 5 to 10. When
-the code doesn't do what a delivered spec promises, it files a work item
+the code doesn't do what a delivered spec promises, or has a defect, it files a work item
 instead, because the record only holds what is true now.
 
 Each proposal names the files and commit that were read. **Confirm all** accepts

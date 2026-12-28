@@ -20,15 +20,18 @@ asset at a time.
   `repoPath` with `get_product`. If they asked for a whole product, start with
   the assets whose records are empty or were never checked.
 - `get_asset` gives `repositoryUrl` and `repoPath`. Check that this checkout is
-  that repository. If the description names other folders that belong to the
-  asset, include them. If the code isn't here, say so and stop; never check a
-  record from memory or from documentation alone.
+  that repository. If the code isn't here, say so and stop; never check a
+  record from memory, or from documentation about the code.
+- **Settle the asset's paths.** Start with `repoPath` and add the other files
+  and folders that clearly belong to it: ones its description names, and ones
+  its entry points rely on that no other asset covers. Leave out folders that
+  belong to another asset. Tell the user which paths you used.
 - Read the **default branch**, up to date with its remote. Work on a feature
   branch isn't delivered yet.
 - Note the commit: the last one that touched the asset's paths, in full.
-  `git log -1 --format=%H origin/main -- <paths>`. Use it as
-  `evidence.commit` in every change, so commits elsewhere in the repository
-  don't make this asset look unchecked.
+  `git log -1 --format=%H origin/HEAD -- <paths>` (name the default branch if
+  `origin/HEAD` isn't set). Use it as `evidence.commit` in every change, so
+  commits elsewhere in the repository don't make this asset look unchecked.
 
 ## 2. Read what is already known
 
@@ -38,10 +41,12 @@ asset at a time.
 - `list_record_proposals` with `status: all`: what is waiting, and what was
   rejected and why.
 
-**Stop here if there is nothing to check.** When every active capability has
-this commit as its `verifiedCommit` and none has `changedSinceCheck`, tell the
-user the record was already checked at this commit. Only go on to
-`candidates`. If proposals from this same commit are still waiting, show those
+**Stop here if there is nothing to check.** A capability is up to date when it
+has a `verifiedCommit`, no `changedSinceCheck`, and nothing in the asset's paths
+differs since that commit apart from version bumps
+(`git diff --stat <verifiedCommit> <commit> -- <paths>`). No `verifiedCommit`
+means it was never checked. If all of them are up to date, say so and only go on
+to `candidates`. If proposals from this same code are still waiting, show those
 instead of filing more.
 
 ## 3. Compare the record with the code
@@ -52,14 +57,17 @@ change:
 | What the code shows | `kind` | Send |
 |---|---|---|
 | It does what the text says | `verify` | |
-| It does it, but the text is wrong or misleading | `update` | The full new `description`, and a `title` only if that is wrong too |
+| It does it, but the text is wrong, or is mostly notes about the work instead of what the asset does | `update` | The full new `description`, a `title` only if that is wrong too, and a `summary` of what was wrong |
 | It no longer does it | `remove` | A `summary` saying what replaced it, if anything |
 
 Send `capabilityId`, `capabilityRevision` and `evidence` with each:
 `commit`, one to five `files` that show it, and a `note` of a sentence or two
-on what they show. Read the code before you write the note. Better wording is
-not a reason for an `update`: if the text is true, `verify` it. If you can't
-tell, propose nothing and say what you couldn't settle.
+on what they show. Read the code before you write the note. If the text is true
+and says what the asset does, `verify` it, even if you would word it better. If
+you can't tell, propose nothing and say what you couldn't settle.
+
+When one capability covers several separate things, narrow it with an `update`
+and `add` the others, and say so in each `summary`.
 
 Then look for significant behaviour the record is missing, and use `add`:
 
@@ -67,19 +75,32 @@ Then look for significant behaviour the record is missing, and use `add`:
   it does. Not a helper, a refactor, a library or an internal pattern.
 - Not already covered by a capability, a waiting proposal, or a rejected or
   removed one, under any wording.
-- A `title` for what it does ("Exports work items to CSV"), a `description` of
-  two to four sentences on how it behaves today and its limits, and an `area`
-  that matches those in use.
+- Recorded once per product. When assets share a behaviour, it belongs to the
+  one whose code does the work. An asset that offers it in its own way (a
+  screen, a command, a tool) records only what is particular to that. Check the
+  records and waiting proposals of the neighbours from `get_asset` first.
 
-**Delivered items.** Go through `candidates`. Put the ones that built a
-missing capability in the `workItemIds` of its `add`, oldest first. Use
-`improve` for ones that made an existing capability better. Group the ones
+Write the text so it stays true:
+
+- A `title` for what it does ("Exports work items to CSV"), a `description` of
+  two to four sentences or a short list on how it behaves today, and an `area`
+  that matches those in use.
+- Limits that are there by design belong in it. **Defects don't**: they become a
+  work item (step 4), and the text would be wrong the day they are fixed.
+- Leave out counts that grow with every addition, pull request numbers and who
+  checked what.
+
+**Delivered items.** Go through `candidates`. Put the ones that built or
+improved a missing capability in the `workItemIds` of its `add`, oldest first.
+Use `improve` for ones that made an existing capability better. If its text is
+wrong too, put the new `description` in that `improve` instead of sending an
+`update` as well. Group the ones
 that changed nothing about what the asset does into one `no_change`. Leave any
 you can't place.
 
-### First draft for an empty record
+### First draft for an empty or nearly empty record
 
-Propose about 5 to 10 capabilities that together say what the asset does. Look
+Aim for about 5 to 10 capabilities that together say what the asset does. Look
 at its entry points first: routes, commands, exported functions, jobs, tools.
 Group by what it does, not by folder or by ticket. Fewer is fine for a small
 asset. Attach the `candidates` that built each one.
@@ -91,12 +112,17 @@ asset. Attach the `candidates` that built each one.
 - Read the outcome of each. `already_pending`, `already_rejected` and
   `already_recorded` mean a decision exists: leave it alone. Don't reword a
   rejected change to get it through. Fix and resend an `error`.
-- **A gap between a spec and the code is a work item, not a record change.**
-  Look only at `activeSpecs` with `deliveryState: delivered`; one that is
-  `not_started` or `in_flight` is still a plan. If the code doesn't do what a
-  delivered spec promises, `search` for an existing item, then
-  `create_work_item` (`bug`, or `tech_debt` for a known shortcut) with the
-  `assetId`, the spec section and the files, and `link_spec` it.
+- **What the code gets wrong is a work item, not a record change.** That covers a
+  delivered spec the code doesn't meet, and any defect you run into. Confirm it
+  in the code, `search` for an existing item, then `create_work_item` (`bug`, or
+  `tech_debt` for a known shortcut) with the `assetId`, the files and what you
+  saw. Say whether you reproduced it. If a spec promised it, `link_spec` it.
+- For specs, look only at `activeSpecs` with `deliveryState: delivered` that are
+  about this asset's own behaviour. One that is `not_started` or `in_flight` is
+  still a plan. Name the ones you didn't read.
+- When the code moved on from a spec on purpose, the spec is out of date, not
+  the code. Tell the user, and suggest `/codeplans-spec`. Do the same for an
+  asset description that is wrong, and offer to fix it with `update_asset`.
 
 ## 5. Show the result and ask
 
@@ -105,7 +131,8 @@ Give the user one short summary:
 - how many core features still hold, by name
 - each `update`, `remove` and `add` in plain words, with why
 - how many delivered items are covered, and any you couldn't place
-- work items you filed, and what you couldn't settle
+- work items you filed, specs or descriptions that are out of date, and what you
+  couldn't settle
 
 Then ASK whether to accept them now or leave them for the asset's **Record**
 tab, where they can be edited one by one. Record an answer with

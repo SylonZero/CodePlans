@@ -262,7 +262,8 @@ async function accept(tx: Tx, proposal: ProposalRow, itemIds: string[], pins: Ma
       } else if (commit) capability = await revise(capability!.id, verified, false)
       break
     case 'improve':
-      if (Object.keys(text).length) capability = await revise(capability!.id, text, true)
+      // New text written from the code counts as a check. Without it, only the delivery was looked at.
+      if (Object.keys(text).length) capability = await revise(capability!.id, { ...text, ...(proposal.description !== null ? verified : {}) }, true)
       break
     case 'update':
       capability = await revise(capability!.id, { ...text, ...verified }, true)

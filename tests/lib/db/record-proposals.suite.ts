@@ -189,6 +189,21 @@ export function recordProposalsSuite(label: string) {
       expect(await s.propose({ ...update, evidence: { commit: 'ffffffff' } })).toMatchObject({ outcome: 'filed' })
     })
 
+    it('counts an improvement as a check only when its text was written from the code', async () => {
+      const s = await seed()
+      const cap = await s.capability('Export')
+      const first = await s.propose({ kind: 'improve', workItemIds: [await s.item('Parquet')], capabilityId: cap.id, evidence: { commit: 'aaaaaaa1' } })
+      await s.accept(first.proposalId!)
+      expect((await s.read()).capabilities[0].verifiedCommit ?? null).toBeNull()
+
+      const second = await s.propose({
+        kind: 'improve', workItemIds: [await s.item('Filters')], capabilityId: cap.id,
+        description: 'Exports to CSV and Parquet, filtered by date.', evidence: { commit: 'bbbbbbb2' },
+      })
+      await s.accept(second.proposalId!)
+      expect((await s.read()).capabilities[0]).toMatchObject({ verifiedCommit: 'bbbbbbb2', changedSinceCheck: undefined, description: 'Exports to CSV and Parquet, filtered by date.' })
+    })
+
     it('can check the same code again once the text or the work behind it changed', async () => {
       const s = await seed()
       const cap = await s.capability('Search')
