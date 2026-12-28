@@ -1,36 +1,76 @@
 # Product Wiki
 
-Choose **Wiki ↗** in the main navigation to open a full-window reading workspace
-in a new browser tab. The entry page follows your selected product, or offers a
-product picker. After entry, the product lives in the wiki URL: changing it does
-not change the product filter in your working CodePlans tab.
+The Wiki shows how a product is built, asset by asset: a map of the whole
+product, a page for each asset with its core features and its work, and a page
+for each feature. Choose **Wiki ↗** in the main navigation to open it in a new
+browser tab. The entry page follows your selected product, or offers a product
+picker. After entry, the product lives in the Wiki's URL: changing it does not
+change the product filter in your working CodePlans tab.
 
-## A visual walkthrough
+[![The map: a product's assets in layers, joined by the lines of what relies on what](../screenshots/wiki-overview.png)](../screenshots/wiki-overview.png)
 
-These captures use a synthetic Atlas demo workspace. Select an image to inspect it at full size.
+*The map of a product. Screenshots come from the demo workspace (`pnpm db:seed-demo`).*
 
-[![Asset wiki with capabilities, specs, attribution, and dependency links](../screenshots/wiki-asset.png)](../screenshots/wiki-asset.png)
+## The map
 
-*Start with an asset and follow its documents, delivery context, and architecture connections.*
+Every asset is a tile, in layers from what people open (**Apps**) down to what
+it runs on (**Infrastructure**). An asset without a layer gets the default for
+its type; layers with names of your own come last, in alphabetical order.
+Archived assets are left out.
 
-[![Full spec reader with GFM tables, version details, authors, and section navigation](../screenshots/wiki-reader.png)](../screenshots/wiki-reader.png)
+- **Point at a tile** (or tab to it) to see what it relies on, what uses it, and
+  a short summary. Everything else fades.
+- **Choose a colouring**: open work by kind, tech debt, or plans in flight.
+- **Click a tile** to go inside.
 
-*Read the whole document with its context alongside. [See the product overview and search in the visual tour](https://sylonzero.github.io/CodePlans/specs.html).*
+A product whose layers fit side by side is drawn as a diagram, with its
+connections always visible. A larger one uses compact tiles and draws
+connections only for the asset you point at.
 
-## Browse an asset's story
+## An asset
 
-The left navigation groups assets by layer, using the existing type defaults
-when no explicit layer is recorded. Product overview shows the architecture,
-product-level documents, review queue, and recent evolution. Sparse assets
-remain useful through their description, references, and dependencies.
+[![An asset page: core features between what uses the asset and what it relies on, above the work register](../screenshots/wiki-asset.png)](../screenshots/wiki-asset.png)
 
-Each asset page assembles:
+The top of the page puts the asset's **core features** between the assets that
+use it and the assets it relies on. Core features come from the
+[asset record](asset-history.md). When work on the asset is not covered by one,
+and at least three items share an area or tag, it appears as a **topic** with a
+dashed border. A topic is only a grouping: it comes and goes with the work, and
+recording a core feature with that area replaces it.
 
-- Core features. Open one to see every delivery that built it.
-- Draft and active specs, with current versions and confirmed-version gaps.
-- Asset notes and design decisions.
-- Draft/active plans, known issues, and tech debt.
-- Completed plans, releases, and recent history.
+The **work register** below has six tabs:
+
+| Tab | What it lists |
+|---|---|
+| Bugs and UX | Open bugs and UX issues, most severe first |
+| Tech debt | Open tech debt, most severe first |
+| Features to build | Open features and enhancements |
+| Plans in flight | Active plans that target the asset, then drafts, with their release and tasks done |
+| Specs | Specs linked to the asset, and whether each is delivered. A note points out delivered specs still in draft |
+| Delivered | Resolved work, latest first |
+
+Every row opens the real work item, plan or spec in CodePlans, in a new tab. An
+item is counted for the one asset it belongs to. The page ends with the asset's
+design decisions and recent changes.
+
+## A core feature
+
+A feature's page shows **what is next** (active plans, then open work) and
+**how it got here**: each delivery by month, with the plan, release and spec
+version behind it. Open work belongs to a feature when it is on the same asset
+and has the same area, or is linked to one of the feature's specs. Give a core
+feature an area to bring its work together.
+
+## Find your way
+
+- <kbd>⌘K</kbd> or <kbd>Ctrl K</kbd> finds assets, core features, specs, plans and work
+  items from any page. The last entry searches inside every document.
+- The sidebar lists every asset by layer with its open work, and the features of
+  the asset you are in. On a phone it opens from the menu button.
+- **About** has the product description, documents not tied to an asset, and
+  recent changes. **All content** lists every document.
+
+## Why a document appears on an asset
 
 A spec can arrive through an asset association, a plan targeting the asset, or
 a work item and its linked plans. Each document appears once per asset. Its
@@ -40,10 +80,13 @@ they do not automatically import those assets' document collections.
 
 ## Read and follow documents
 
+[![The spec reader, with version details, authors and section navigation](../screenshots/wiki-reader.png)](../screenshots/wiki-reader.png)
+
 Specs, plan descriptions, work items, asset notes, design decisions,
-capabilities, and release descriptions have full wiki readers. Their URLs are
+and release descriptions have full wiki readers. Their URLs are
 permanent references, for example `/wiki/my-product?doc=spec%3A<id>`; asset
-pages use `/wiki/my-product?asset=<id>`.
+pages use `/wiki/my-product?asset=<id>`, and core features
+`/wiki/my-product?doc=capability%3A<id>`.
 
 Readers support GFM tables, paragraphs, soft line breaks, task lists, fenced
 code, and heading navigation. Section anchors use GitHub-style slugs, including

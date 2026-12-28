@@ -33,6 +33,7 @@ import {
 import { eq, inArray } from 'drizzle-orm'
 import { authAdapter } from '@/lib/auth'
 import { graduateWorkItem } from './mutations'
+import { seedDemoRecord } from './seed-demo-record'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -940,6 +941,9 @@ async function seed() {
     }
   }
 
+  const featureCount = await seedDemoRecord({ productId: platformId, reporterId: alexId, plans: { ai: aiPlanId, collab: collabPlanId, uiLib: uiLibPlanId } })
+  console.log(`  ensured ${featureCount} core features and their open work`)
+
   // ── Design log ────────────────────────────────────────────────────────────
   console.log('\nCreating design log entries...')
 
@@ -995,7 +999,7 @@ async function seed() {
   }
   const seedSpecs: SeedSpec[] = [
     {
-      productId: platformId, title: 'Real-time collaboration protocol', specType: 'architecture', area: 'sync', authorId: alexId,
+      productId: platformId, title: 'Real-time collaboration protocol', specType: 'architecture', area: 'editor', authorId: alexId,
       versions: [
         { body: '## Goal\n\nLet several people edit a plan at once without losing changes.\n\n## Approach\n\n- Clients send full plan snapshots on every edit.\n- Last write wins.' },
         { body: '## Goal\n\nLet several people edit a plan at once without losing changes.\n\n## Approach\n\n- Clients send operations, not snapshots.\n- The server orders operations per plan.\n- Presence is broadcast every 5 seconds.', summary: 'Switch from snapshots to operations', by: sarahId },

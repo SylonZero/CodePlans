@@ -276,5 +276,20 @@ export function capabilityDeliveriesSuite(label: string) {
       expect(doc.deliveries).toMatchObject([{ kind: 'introduced', planTitle: 'Export' }, { kind: 'improved', workItemKey: `work-item:${second}` }])
       expect([...doc.related].sort()).toEqual([`plan:${planId}`, `work-item:${first}`, `work-item:${second}`].sort())
     })
+
+    it('gives the Wiki the owner, kind, progress and delivery its register needs', async () => {
+      const s = await seed()
+      const planId = await s.plan('Export')
+      const spec = await s.spec('Export contract')
+      await linkSpec(spec.id, 'code_plan', planId, 'creates', s.userId)
+      const itemId = await s.item('Bulk export', [planId])
+      const wiki = (await getWikiProduct(s.slug, s.userId))!
+      const doc = (key: string) => wiki.documents.find((d) => d.key === key)!
+      const [row] = await db.select().from(workItems).where(eq(workItems.id, itemId))
+      expect(doc(`work-item:${itemId}`)).toMatchObject({ assetId: s.assetId, work: { type: row.type, severity: row.severity } })
+      expect(doc(`plan:${planId}`).tasks).toEqual({ done: expect.any(Number), total: expect.any(Number) })
+      expect(doc(`spec:${spec.id}`).delivery).toBe((await specDeliveries([spec.id])).get(spec.id)!.deliveryState)
+      expect(wiki.assets.find((a) => a.id === s.assetId)!.archived).toBe(false)
+    })
   })
 }

@@ -3,23 +3,22 @@ import { notFound, redirect } from 'next/navigation'
 import { authAdapter } from '@/lib/auth'
 import { getProducts } from '@/lib/db/queries'
 import { getWikiProduct } from '@/lib/db/wiki'
+import { awaitsReview, firstParagraph, wikiHref } from '@/lib/wiki/model'
 import {
-  awaitsReview,
-  kindLabels,
-  inactiveStatuses,
-  wikiKinds,
-  searchWiki,
-  wikiHref,
-  plainText,
-} from '@/lib/wiki/model'
-import {
-  AssetReader,
-  DocumentReader,
-  DocumentList,
-  ActivityList,
-} from '@/components/wiki/views'
-import { ThemeToggle } from '@/components/theme-toggle'
-import { WikiTime } from '@/components/wiki/time'
+  buildMap,
+  featureIndex,
+  featureView,
+  tilesOf,
+  topicView,
+} from '@/lib/wiki/atlas'
+import { AboutPage } from '@/components/wiki/about-page'
+import { AssetPage } from '@/components/wiki/asset-page'
+import { FeaturePage } from '@/components/wiki/feature-page'
+import { WikiFrame, type Crumb } from '@/components/wiki/frame'
+import { ChangesPage, LibraryPage } from '@/components/wiki/library'
+import { ProductMap } from '@/components/wiki/product-map'
+import { DocumentReader } from '@/components/wiki/views'
+
 export const dynamic = 'force-dynamic'
 type Props = {
   params: Promise<{ slug: string }>
@@ -32,21 +31,7 @@ export async function generateMetadata({ params }: Props) {
     robots: { index: false, follow: false },
   }
 }
-function Highlight({ text, query }: { text: string; query: string }) {
-  const terms = query.trim().split(/\s+/).filter(Boolean).slice(0, 20)
-  if (!terms.length) return <>{text}</>
-  const pattern = new RegExp(
-    `(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`,
-    'ig',
-  )
-  return (
-    <>
-      {text
-        .split(pattern)
-        .map((p, i) => (i % 2 ? <mark key={i}>{p}</mark> : p))}
-    </>
-  )
-}
+
 export default async function WikiProduct({ params, searchParams }: Props) {
   const user = await authAdapter.getUser()
   if (!user) redirect('/login')
@@ -54,15 +39,21 @@ export default async function WikiProduct({ params, searchParams }: Props) {
     raw = await searchParams
   const read = (k: string) =>
     typeof raw[k] === 'string' ? (raw[k] as string) : ''
-  const q = read('q').slice(0, 250),
-    assetId = read('asset'),
+  const assetId = read('asset'),
     docKey = read('doc'),
+    topic = read('topic'),
     // 'triage' was the old import-triage view; imports now sit in review.
-    view = read('view') === 'triage' ? 'review' : read('view'),
-    kind = read('kind'),
-    status = read('status'),
-    since = read('since'),
-    area = read('area')
+    view = read('view') === 'triage' ? 'review' : read('view')
+  const filters = {
+    q: read('q').slice(0, 250),
+    assetId,
+    kind: read('kind'),
+    status: read('status'),
+    since: read('since'),
+    area: read('area'),
+    archived: read('archived') === '1',
+    page: Number.parseInt(read('page'), 10) || 1,
+  }
   const [data, products] = await Promise.all([
     getWikiProduct(slug, user.id),
     getProducts(user.id),
@@ -71,511 +62,156 @@ export default async function WikiProduct({ params, searchParams }: Props) {
   const asset = data.assets.find((a) => a.id === assetId),
     doc = data.documents.find((d) => d.key === docKey)
   if ((assetId && !asset) || (docKey && !doc)) notFound()
+
+  const layers = buildMap(data)
   const listing =
     view === 'documents' ||
     view === 'review' ||
-    !!q ||
-    !!kind ||
-    !!status ||
-    !!since ||
-    !!area
-  const filters = {
-    q,
-    asset: assetId,
-    kind,
-    status,
-    since,
-    area,
-    archived: read('archived') === '1',
-    awaitingReview: view === 'review',
+    !!(
+      filters.q ||
+      filters.kind ||
+      filters.status ||
+      filters.since ||
+      filters.area
+    )
+  const feature = doc?.kind === 'capability' ? doc : undefined
+  const topicPage =
+    asset && topic && !doc && !listing
+      ? topicView(data, asset.id, topic)
+      : undefined
+  // Topics come and go with the work they group; its asset is the next best page.
+  if (topicPage === null) redirect(wikiHref(slug, { asset: assetId }))
+
+  // The asset the reader is inside, for the sidebar and breadcrumb.
+  const insideId =
+    (feature?.assetId ??
+      (doc?.kind === 'asset' ? doc.id : doc ? undefined : asset?.id)) ||
+    undefined
+  const inside = data.assets.find((a) => a.id === insideId)
+  const tiles = inside ? tilesOf(data, inside.id) : []
+
+  let content: React.ReactNode
+  let page: string | undefined
+  let tile: string | undefined
+  const crumbs: Crumb[] = []
+  const crumbAsset = (link: boolean) => {
+    if (inside)
+      crumbs.push({
+        label: inside.name,
+        href: link ? wikiHref(slug, { asset: inside.id }) : undefined,
+      })
   }
-  const results = listing ? searchWiki(data.documents, filters) : []
-  const page = Math.max(
-    1,
-    Math.min(
-      Math.ceil(results.length / 20) || 1,
-      Number.parseInt(read('page'), 10) || 1,
-    ),
-  )
-  const layers = [...new Set(data.assets.map((a) => a.layer))]
-  const order = [
-    'edge',
-    'frontend',
-    'backend',
-    'domain',
-    'data',
-    'infra',
-    'shared',
-  ]
-  layers.sort(
-    (a, b) =>
-      (order.includes(a) ? order.indexOf(a) : 99) -
-        (order.includes(b) ? order.indexOf(b) : 99) || a.localeCompare(b),
-  )
-  const awaiting = data.documents.filter(awaitsReview),
-    unassigned = data.documents.filter(
-      (d) => !d.associations.length && !inactiveStatuses.has(d.status),
-    ),
-    areas = [
-      ...new Set(
-        data.documents
-          .filter(
-            (d) =>
-              !assetId || d.associations.some((a) => a.assetId === assetId),
-          )
-          .map((d) => d.area)
-          .filter((a): a is string => !!a),
-      ),
-    ].sort()
-  const pageLink = (n: number) =>
-    wikiHref(slug, {
-      view: view || 'documents',
-      q,
-      asset: assetId,
-      kind,
-      status,
-      since,
-      area,
-      archived: filters.archived ? '1' : undefined,
-      page: String(n),
+  if (feature) {
+    const v = featureView(data, feature)
+    tile = v.tile.key
+    crumbAsset(true)
+    crumbs.push({ label: feature.title })
+    content = (
+      <FeaturePage
+        view={v}
+        doc={feature}
+        assetId={feature.assetId!}
+        slug={slug}
+        siblings={tiles}
+      />
+    )
+  } else if (doc) {
+    if (doc.kind !== 'asset') {
+      page = 'documents'
+      crumbs.push({
+        label: 'All content',
+        href: wikiHref(slug, { view: 'documents' }),
+      })
+    }
+    crumbs.push({ label: doc.title })
+    content = <DocumentReader data={data} doc={doc} />
+  } else if (listing) {
+    page = view === 'review' ? 'review' : 'documents'
+    crumbAsset(true)
+    crumbs.push({
+      label: page === 'review' ? 'Awaiting review' : 'All content',
     })
-  return (
-    <>
-      <header className="wiki-topbar">
-        <Link className="wiki-brand" href="/wiki">
-          CodePlans <span>Wiki</span>
+    content = (
+      <LibraryPage data={data} view={page as 'review' | 'documents'} asset={asset} filters={filters} />
+    )
+  } else if (view === 'changes') {
+    page = 'changes'
+    crumbAsset(true)
+    crumbs.push({ label: 'Recent changes' })
+    content = (
+      <ChangesPage
+        data={data}
+        asset={asset}
+        limit={Math.max(20, Number.parseInt(read('limit'), 10) || 20)}
+      />
+    )
+  } else if (view === 'about') {
+    page = 'about'
+    crumbs.push({ label: 'About' })
+    content = <AboutPage data={data} />
+  } else if (topicPage && asset) {
+    tile = topicPage.tile.key
+    crumbAsset(true)
+    crumbs.push({ label: topicPage.tile.name })
+    content = (
+      <FeaturePage
+        view={topicPage}
+        assetId={asset.id}
+        slug={slug}
+        siblings={tiles}
+      />
+    )
+  } else if (asset) {
+    crumbAsset(false)
+    content = <AssetPage data={data} asset={asset} />
+  } else {
+    page = 'map'
+    content = layers.length ? (
+      <ProductMap
+        name={data.product.name}
+        intro={firstParagraph(data.product.description, 180)}
+        about={wikiHref(slug, { view: 'about' })}
+        layers={layers}
+      />
+    ) : (
+      <div className="wiki-page">
+        <h1>{data.product.name}</h1>
+        <p className="wiki-lead">
+          This product has no assets yet. Add its apps, services, libraries and
+          data stores, and they appear here as a map.
+        </p>
+        <Link className="wiki-button wiki-start" href={`/products/${slug}`}>
+          Add assets in CodePlans
         </Link>
-        <details className="wiki-product-menu">
-          <summary>
-            {data.product.name} <span aria-hidden>⌄</span>
-          </summary>
-          <nav aria-label="Choose product">
-            {products.map((p) => (
-              <Link
-                key={p.id}
-                href={wikiHref(p.slug)}
-                aria-current={p.id === data.product.id ? 'page' : undefined}
-              >
-                {p.name}
-              </Link>
-            ))}
-          </nav>
-        </details>
-        <form
-          role="search"
-          action={wikiHref(slug)}
-          className="wiki-global-search"
-        >
-          <input type="hidden" name="view" value="documents" />
-          <input
-            name="q"
-            aria-label="Search this product"
-            placeholder={`Search ${data.product.name}…`}
-            defaultValue={q}
-          />
-          <button aria-label="Search product">Search</button>
-        </form>
-        <ThemeToggle />
-        <Link className="wiki-back" href={`/products/${slug}`}>
-          Open CodePlans ↗
-        </Link>
-      </header>
-      <div className="wiki-workspace">
-        <aside className="wiki-sidebar">
-          <details className="wiki-navigation" open>
-            <summary>Browse {data.product.name}</summary>
-            <nav aria-label="Wiki navigation">
-              <Link
-                className={!asset && !doc && !view ? 'selected' : ''}
-                href={wikiHref(slug)}
-              >
-                Product overview
-              </Link>
-              <Link
-                className={view === 'documents' && !asset ? 'selected' : ''}
-                href={wikiHref(slug, { view: 'documents' })}
-              >
-                All content <small>{data.documents.length}</small>
-              </Link>
-              <Link
-                className={view === 'changes' ? 'selected' : ''}
-                href={wikiHref(slug, { view: 'changes' })}
-              >
-                Recent changes
-              </Link>
-              <Link
-                className={view === 'review' ? 'selected' : ''}
-                href={wikiHref(slug, { view: 'review' })}
-              >
-                Awaiting review <small>{awaiting.length}</small>
-              </Link>
-              {layers.map((layer) => (
-                <details key={layer} open className="wiki-layer">
-                  <summary>
-                    {layer}
-                    <small>
-                      {data.assets.filter((a) => a.layer === layer).length}
-                    </small>
-                  </summary>
-                  {data.assets
-                    .filter((a) => a.layer === layer)
-                    .map((a) => (
-                      <Link
-                        key={a.id}
-                        className={assetId === a.id ? 'selected' : ''}
-                        href={wikiHref(slug, { asset: a.id })}
-                      >
-                        {a.name}
-                      </Link>
-                    ))}
-                </details>
-              ))}
-            </nav>
-          </details>
-          <p className="wiki-sidebar-note">
-            Assembled from your product’s records. Layers use type defaults when
-            unset.
-          </p>
-        </aside>
-        <main id="wiki-content" className="wiki-main">
-          <div className="wiki-breadcrumb">
-            <Link href={wikiHref(slug)}>{data.product.name}</Link>
-            <span>/</span>
-            <span>
-              {doc?.title ??
-                asset?.name ??
-                (view === 'review'
-                  ? 'Awaiting review'
-                  : view === 'changes'
-                    ? 'Recent changes'
-                    : listing
-                      ? 'Documents'
-                      : 'Overview')}
-            </span>
-          </div>
-          {doc ? (
-            <DocumentReader data={data} doc={doc} />
-          ) : listing ? (
-            <>
-              <p className="wiki-eyebrow">
-                {view === 'review' ? 'Document readiness' : 'Product library'}
-                {asset ? ` / ${asset.name}` : ''}
-              </p>
-              <h1>
-                {view === 'review'
-                  ? 'Specs and plans awaiting review'
-                  : q
-                    ? `Search results`
-                    : 'Explore the documents'}
-              </h1>
-              <p className="wiki-lead">
-                {view === 'review'
-                  ? 'These have an open review, or are specs in review that nobody has checked yet, such as fresh imports. Reviewers approve a specific version in CodePlans; an approval stops covering a spec or plan once its content changes.'
-                  : 'Search content, headings, areas, repository paths, and technical identifiers.'}
-              </p>
-              <details className="wiki-filter-disclosure">
-                <summary>
-                  Filter by asset, content type, status, area, or date
-                  {[
-                    assetId,
-                    kind,
-                    status,
-                    since,
-                    area,
-                    filters.archived,
-                  ].filter(Boolean).length
-                    ? ` · ${[assetId, kind, status, since, area, filters.archived].filter(Boolean).length} applied`
-                    : ''}
-                </summary>
-                <form action={wikiHref(slug)} className="wiki-search-filters">
-                  <input
-                    type="hidden"
-                    name="view"
-                    value={view === 'review' ? view : 'documents'}
-                  />
-                  <label className="wiki-query-label">
-                    Search
-                    <input
-                      name="q"
-                      defaultValue={q}
-                      placeholder="Words, paths, or configuration names"
-                    />
-                  </label>
-                  <label>
-                    Asset
-                    <select name="asset" defaultValue={assetId}>
-                      <option value="">
-                        All assets & product-level content
-                      </option>
-                      {data.assets.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Content
-                    <select name="kind" defaultValue={kind}>
-                      <option value="">All types</option>
-                      {wikiKinds.map((k) => (
-                        <option key={k} value={k}>
-                          {kindLabels[k]}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Status
-                    <select name="status" defaultValue={status}>
-                      <option value="">Current content</option>
-                      {[...new Set(data.documents.map((d) => d.status))]
-                        .sort()
-                        .map((s) => (
-                          <option key={s} value={s}>
-                            {s.replaceAll('_', ' ')}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  <label>
-                    Area
-                    <select name="area" defaultValue={area}>
-                      <option value="">All areas</option>
-                      {areas.map((a) => (
-                        <option key={a}>{a}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Modified since
-                    <input type="date" name="since" defaultValue={since} />
-                  </label>
-                  <label className="wiki-check">
-                    <input
-                      type="checkbox"
-                      name="archived"
-                      value="1"
-                      defaultChecked={filters.archived}
-                    />
-                    Include archived / superseded
-                  </label>
-                  <button>Apply filters</button>
-                  <Link href={wikiHref(slug, { view: view || 'documents' })}>
-                    Reset
-                  </Link>
-                </form>
-              </details>
-              <p className="wiki-caption">
-                {results.length} result{results.length === 1 ? '' : 's'}
-                {q ? ` for “${q}”` : ''} · Showing{' '}
-                {results.length ? (page - 1) * 20 + 1 : 0}–
-                {Math.min(page * 20, results.length)}
-              </p>
-              <ul className="wiki-search-results">
-                {results
-                  .slice((page - 1) * 20, page * 20)
-                  .map(({ document: d, excerpt }) => (
-                    <li key={d.key}>
-                      <div className="wiki-list-top">
-                        <span className="wiki-kind">
-                          {kindLabels[d.kind]}
-                          {d.version ? ` · Spec v${d.version}` : ''}
-                        </span>
-                        <span className="wiki-state">
-                          {d.reviewState === 'changes_requested'
-                            ? 'Changes requested'
-                            : d.reviewState
-                              ? 'In review'
-                              : d.status.replaceAll('_', ' ')}
-                        </span>
-                      </div>
-                      <Link
-                        href={wikiHref(
-                          slug,
-                          d.kind === 'asset' ? { asset: d.id } : { doc: d.key },
-                        )}
-                      >
-                        <Highlight text={d.title} query={q} />
-                      </Link>
-                      <p>
-                        <Highlight text={excerpt} query={q} />
-                      </p>
-                      <div className="wiki-meta">
-                        {[
-                          ...new Set(
-                            d.associations.map(
-                              (a) =>
-                                data.assets.find((x) => x.id === a.assetId)
-                                  ?.name,
-                            ),
-                          ),
-                        ]
-                          .filter(Boolean)
-                          .join(' · ') || 'Product-level'}{' '}
-                        · <WikiTime value={d.updatedAt} />
-                      </div>
-                    </li>
-                  ))}
-              </ul>
-              {!results.length && (
-                <p className="wiki-empty">
-                  No matching content. Try fewer filters or include archived
-                  documents.
-                </p>
-              )}
-              <nav className="wiki-pagination" aria-label="Search result pages">
-                {page > 1 && <Link href={pageLink(page - 1)}>← Previous</Link>}
-                <span>
-                  Page {page} of {Math.ceil(results.length / 20) || 1}
-                </span>
-                {page * 20 < results.length && (
-                  <Link href={pageLink(page + 1)}>Next →</Link>
-                )}
-              </nav>
-            </>
-          ) : view === 'changes' ? (
-            <>
-              <p className="wiki-eyebrow">
-                Recorded evolution{asset ? ` / ${asset.name}` : ''}
-              </p>
-              <h1>Recent changes</h1>
-              <p className="wiki-lead">
-                Decisions, completed work, shipped releases, and grouped spec
-                associations. Import activity records when content arrived, not
-                when it was originally written.
-              </p>
-              <ActivityList
-                data={data}
-                assetId={assetId}
-                limit={Math.max(20, Number.parseInt(read('limit'), 10) || 20)}
-              />
-              {data.activity.filter(
-                (e) => !assetId || e.assetIds.includes(assetId),
-              ).length > (Number.parseInt(read('limit'), 10) || 20) && (
-                <Link
-                  className="wiki-more"
-                  href={wikiHref(slug, {
-                    view: 'changes',
-                    asset: assetId,
-                    limit: String(
-                      (Number.parseInt(read('limit'), 10) || 20) + 20,
-                    ),
-                  })}
-                >
-                  Show more history →
-                </Link>
-              )}
-            </>
-          ) : asset ? (
-            <AssetReader data={data} assetId={asset.id} />
-          ) : (
-            <>
-              <p className="wiki-eyebrow">Product knowledge</p>
-              <h1>{data.product.name}</h1>
-              <p className="wiki-lead">
-                {data.product.description ||
-                  'Explore the architecture, documents, decisions, and work behind this product.'}
-              </p>
-              <div className="wiki-stats">
-                <div>
-                  <strong>{data.assets.length}</strong>
-                  <span>Assets</span>
-                </div>
-                <div>
-                  <strong>
-                    {data.documents.filter((d) => d.kind === 'spec').length}
-                  </strong>
-                  <span>Specs</span>
-                </div>
-                <div>
-                  <strong>
-                    {
-                      data.documents.filter(
-                        (d) => d.kind === 'plan' && d.status === 'active',
-                      ).length
-                    }
-                  </strong>
-                  <span>Active plans</span>
-                </div>
-                <div>
-                  <strong>{data.dependencies.length}</strong>
-                  <span>Connections</span>
-                </div>
-              </div>
-              {awaiting.length > 0 && (
-                <Link
-                  className="wiki-callout"
-                  href={wikiHref(slug, { view: 'review' })}
-                >
-                  {awaiting.length} {awaiting.length === 1 ? 'document is' : 'documents are'} awaiting review
-                  {awaiting.some((d) => d.placeholder)
-                    ? ` · ${awaiting.filter((d) => d.placeholder).length} source references awaiting content`
-                    : ''}{' '}
-                  →
-                </Link>
-              )}
-              <section className="wiki-section">
-                <div className="wiki-section-title">
-                  <h2>Explore the architecture</h2>
-                  <span className="wiki-caption">
-                    Select an asset to read its story
-                  </span>
-                </div>
-                <div className="wiki-cards">
-                  {data.assets.map((a) => (
-                    <Link
-                      className="wiki-card"
-                      key={a.id}
-                      href={wikiHref(slug, { asset: a.id })}
-                    >
-                      <span className="wiki-eyebrow">
-                        {a.layer} / {a.type}
-                      </span>
-                      <h3>{a.name}</h3>
-                      <p>
-                        {plainText(
-                          data.documents.find((d) => d.key === `asset:${a.id}`)
-                            ?.body ?? '',
-                        ).slice(0, 150)}
-                      </p>
-                      <span className="wiki-meta">
-                        {
-                          data.documents.filter(
-                            (d) =>
-                              d.kind !== 'asset' &&
-                              d.associations.some((x) => x.assetId === a.id),
-                          ).length
-                        }{' '}
-                        associated documents →
-                      </span>
-                    </Link>
-                  ))}
-                </div>
-              </section>
-              {unassigned.length > 0 && (
-                <section className="wiki-section">
-                  <h2>Product-level content</h2>
-                  <p className="wiki-caption">
-                    These records have no asset association and remain
-                    discoverable here and in search.
-                  </p>
-                  <DocumentList data={data} docs={unassigned} />
-                </section>
-              )}
-              <section className="wiki-section">
-                <div className="wiki-section-title">
-                  <h2>Recent evolution</h2>
-                  <Link href={wikiHref(slug, { view: 'changes' })}>
-                    View history →
-                  </Link>
-                </div>
-                <ActivityList data={data} />
-              </section>
-            </>
-          )}
-        </main>
       </div>
-    </>
+    )
+  }
+
+  return (
+    <WikiFrame
+      product={{ id: data.product.id, name: data.product.name, slug }}
+      products={products.map((p) => ({ name: p.name, slug: p.slug }))}
+      crumbs={crumbs}
+      layers={layers.map((l) => ({
+        key: l.key,
+        label: l.label,
+        assets: l.assets.map((a) => ({
+          id: a.id,
+          name: a.name,
+          href: a.href,
+          open: a.open,
+        })),
+      }))}
+      at={{ page, assetId: page ? undefined : inside?.id, tile }}
+      tiles={tiles.map((t) => ({ key: t.key, name: t.name, href: t.href }))}
+      counts={{
+        documents: data.documents.length,
+        review: data.documents.filter(awaitsReview).length,
+      }}
+      features={featureIndex(data).map((f) => ({ ...f, hint: f.asset }))}
+      viewKey={[page, docKey || assetId, topic].join('|')}
+    >
+      {content}
+    </WikiFrame>
   )
 }

@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation'
 import { authAdapter } from '@/lib/auth'
 import { getProducts } from '@/lib/db/queries'
 import { getProductScope } from '@/lib/product-scope'
-import { wikiHref } from '@/lib/wiki/model'
+import { firstParagraph, wikiHref } from '@/lib/wiki/model'
 // A ?q= query (e.g. from the global /search page's wiki link) carries on to
 // the product wiki's search.
 export default async function WikiIndex({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -29,7 +29,7 @@ export default async function WikiIndex({ searchParams }: { searchParams: Promis
         {products.map((p) => (
           <Link className="wiki-card" key={p.id} href={wikiHref(p.slug, { q })}>
             <h2>{p.name}</h2>
-            <p>{p.description}</p>
+            <p>{firstParagraph(p.description, 200)}</p>
             <span>{p.assetCount} assets →</span>
           </Link>
         ))}

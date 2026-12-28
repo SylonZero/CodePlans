@@ -345,8 +345,12 @@ fallbacks; owner assignments are never used as authorship.
 
 An authenticated route group outside AppShell provides full-window reading,
 entered from the main navigation in a new tab. Product selection is URL-scoped.
-Asset pages assemble native documents and relationship paths; canonical
-readers cover specs, plans, work items, notes, capabilities, and releases.
+The home page is a map of the product's assets in layers (`@xyflow/react`), an
+asset page puts core features between its neighbours above a work register, and
+a core feature or topic page shows what is next and how it got here. What those
+pages show is worked out in `lib/wiki/atlas.ts` (pure functions over the data
+`lib/db/wiki.ts` loads). `⌘K` opens a search palette (`cmdk`). Canonical
+readers cover specs, plans, work items, notes, and releases.
 Search includes scoped ranking, excerpts, and pagination; filters cover asset,
 kind, status, area, date, and review/archive state. Layer navigation, dependency
 links, GFM section anchors, source-relative links, delivery receipts, and grouped
