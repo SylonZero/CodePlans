@@ -46,6 +46,7 @@ export const {
   releaseAssets,
   assetDesignLog,
   assetCapabilities,
+  assetCapabilityDeliveries,
   workItems,
   workItemCodePlans,
   tasks,

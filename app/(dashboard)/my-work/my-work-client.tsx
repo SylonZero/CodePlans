@@ -107,7 +107,7 @@ function LensPanels({ lens, panels }: { lens: Lens; panels: MyWork['panels'] }) 
       </PanelCard>
       <PanelCard title="Delivered against an older spec" empty={!panels.staleDeliveries.length}>
         <ul className="space-y-2">{panels.staleDeliveries.map((d) => (
-          <li key={d.capabilityId} className="text-sm">
+          <li key={`${d.capabilityId}:${d.specId}`} className="text-sm">
             <Link href={`/assets/${d.assetId}`} className="font-medium hover:text-accent">{d.title}</Link>
             <p className="text-xs text-muted-foreground">{d.assetName} · pinned {d.specTitle} v{d.pinned}; approved is v{d.approved}</p>
           </li>))}</ul>

@@ -231,12 +231,14 @@ async function draftFor(e: AuditEvent): Promise<Draft | null> {
       const included = (await db.select({ id: releaseAssets.assetId }).from(releaseAssets).where(eq(releaseAssets.releaseId, e.entityId))).map((r) => r.id)
       return { eventType: 'release.shipped', title: `${who} shipped ${title}`, recipients: [...(await codeOwnersOf(included)), ...(await membersOf(e.productId))] }
     }
-    case 'asset:capability_graduated': case 'asset:design_note_added': {
+    case 'asset:capability_graduated': case 'asset:capability_improved': case 'asset:design_note_added': {
       const asset = await db.query.assets.findFirst({ where: eq(assets.id, e.entityId) })
       if (!asset) return null
-      const graduated = e.event === 'capability_graduated'
+      const improved = e.event === 'capability_improved'
+      const graduated = improved || e.event === 'capability_graduated'
       return { eventType: graduated ? 'capability.graduated' : 'asset.design_note',
-        title: graduated ? `${who} graduated "${title}" into ${asset.name}'s record` : `${who} added a design note to ${asset.name}: ${title}`,
+        title: improved ? `${who} added a delivery to "${title}" in ${asset.name}'s record`
+          : graduated ? `${who} graduated "${title}" into ${asset.name}'s record` : `${who} added a design note to ${asset.name}: ${title}`,
         recipients: [...(await codeOwnersOf([asset.id])), ...(graduated ? await architectsFor(e.productId, null) : [])] }
     }
     case 'asset:owner_added': {

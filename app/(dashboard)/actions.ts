@@ -1218,11 +1218,15 @@ export async function saveReleaseDescriptionAction(releaseId: string, descriptio
 // Asset record (capabilities)
 // ---------------------------------------------------------------------------
 
-export async function graduateWorkItemAction(workItemId: string, assetId: string, sourceSpecId?: string) {
+export async function graduateWorkItemAction(
+  workItemId: string,
+  assetId: string,
+  opts: { sourceSpecId?: string; capabilityId?: string; summary?: string } = {},
+) {
   const authUser = await requireWriter({ workItemId }, { assetId })
   const item = await getWorkItem(workItemId, authUser.id)
   if (!item || item.assetId !== assetId) throw new Error('Work item not found or not accessible on this asset')
-  const result = await graduateWorkItem(workItemId, sourceSpecId, await currentEditor())
+  const result = await graduateWorkItem(workItemId, opts.sourceSpecId, await currentEditor(), { capabilityId: opts.capabilityId, summary: opts.summary })
   if ('error' in result) throw new Error(result.error)
   revalidatePath(`/assets/${assetId}`)
   revalidatePath('/work-items')

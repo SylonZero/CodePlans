@@ -16,7 +16,7 @@ export const kindLabels: Record<WikiKind, string> = {
   plan: 'Plan',
   'work-item': 'Work item',
   note: 'Design decision',
-  capability: 'Capability',
+  capability: 'Core feature',
   release: 'Release',
 }
 export type WikiAssociation = {
@@ -24,6 +24,21 @@ export type WikiAssociation = {
   via?: string
   label: string
   relationship?: string
+}
+export type WikiDelivery = {
+  id: string
+  kind: 'introduced' | 'improved'
+  summary: string
+  /** Receipt text, when it names something since deleted. */
+  receipt?: string
+  date: string
+  workItemKey?: string
+  planKey?: string
+  planTitle?: string
+  releaseKey?: string
+  release?: string
+  specKey?: string
+  specVersion?: number
 }
 export type WikiDocument = {
   key: string
@@ -48,6 +63,8 @@ export type WikiDocument = {
   /** An open review (spec or plan) and its state; absent when none is open. */
   reviewState?: 'open' | 'changes_requested' | null
   placeholder?: boolean
+  /** Capabilities only: what built it, oldest first. */
+  deliveries?: WikiDelivery[]
   associations: WikiAssociation[]
   related: string[]
   editUrl: string

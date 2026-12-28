@@ -384,7 +384,7 @@ Please keep PRs focused. Bug fixes, test coverage improvements, and documentatio
 
 ## Design Specs
 
-Specs are native, product-owned documents stored as GFM Markdown. Create or link one from an asset's **Specs** tab or the plan/work-item panels, edit with version checks, and supersede a document when the approach changes. Graduation pins the linked spec version to the delivered capability; Asset Record shows current intent and delivery coverage separately.
+Specs are native, product-owned documents stored as GFM Markdown. Create or link one from an asset's **Specs** tab or the plan/work-item panels, edit with version checks, and supersede a document when the approach changes. Graduation pins the linked spec version to that delivery; Asset Record shows current intent and delivery coverage separately.
 
 Existing git URLs remain readable citations. Apply `pnpm db:migrate`, then preview their import with `pnpm specs:migrate --product=<product-id> --dry-run`; review the report before using `--apply`. Both SQLite and PostgreSQL have additive Drizzle migrations. Imports preserve source URLs, deduplicate within each product, and never overwrite later native edits on reruns.
 

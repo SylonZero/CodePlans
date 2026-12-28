@@ -27,7 +27,7 @@ Per asset:  History (derived diary)  ·  Record (delivered reality)
 | **Spec** | Product-owned design intent linked to assets, work items, and plans | GFM body, type/area, version, status, supersession, import provenance |
 | **Task** | The unit of execution: one technical step of a work item, or of a plan | Status, order, assignee, effort, schedule |
 | **Release** | What ships *together* — always an explicit human act | Attached plans, per-asset version stamps, derived release notes |
-| **Record** | What an asset *is* today — delivered capabilities with receipts | Capabilities (with pinned spec lineage), known issues, debt register; active spec intent shown separately |
+| **Record** | What an asset *is* today — delivered capabilities with receipts | Core features (each with the deliveries that built it), known issues, debt register; active spec intent shown separately |
 | **History** | How the asset *got here* — a derived diary | Version stamps, delivered plans, resolved items, design notes, spec arrivals and revisions |
 
 A task belongs to exactly one work item or one plan. Plan a work item by
@@ -112,11 +112,13 @@ layout, because stored layout would make the map a document again, and
 documents rot.
 
 **2. Keep delivered claims distinct from intent.** A capability enters the
-asset Record by graduating from a resolved work item, with lineage back to its
-work item, plan, release, and pinned spec version. Native specs describe
-intent. Record shows them in a separate Active Specs section so a spec at v3
-can visibly coexist with a capability delivered against v1. Editing the spec
-does not rewrite that receipt or assert that v3 shipped. Agent reconciliation
+asset Record by graduating from a resolved work item. Later items can improve
+it instead of adding another entry, so a capability lists every delivery that
+built it, each with its work item, plan, release and pinned spec version. The
+app calls capabilities **Core features**. Native specs describe intent. Record
+shows them in a separate section so a spec at v3 can visibly coexist with a
+capability delivered against v1. Editing the spec does not rewrite that receipt
+or assert that v3 shipped. Agent reconciliation
 against code is planned separately.
 
 **3. Shipping is a human act.** Releases have an explicit lifecycle and an

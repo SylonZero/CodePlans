@@ -21,8 +21,10 @@ import {
 import { MarkdownContent } from '@/components/markdown-content'
 import { BadgeCheck, GraduationCap, ChevronDown, ChevronUp, Pencil, Archive } from 'lucide-react'
 import { cn, formatDateShort } from '@/lib/utils'
+import { deletedReceipt } from '@/lib/capability-receipt'
 import { graduateWorkItemAction, updateCapabilityAction, removeCapabilityAction } from '../../actions'
-import type { AssetRecord, AssetCapability } from '@/lib/db/queries'
+import type { AssetRecord, AssetCapability, GraduationCandidate } from '@/lib/db/queries'
+import type { CapabilityDelivery } from '@/lib/db/capability-deliveries'
 import type { WorkItemSeverity } from '@/lib/types'
 
 const severityStyles: Record<WorkItemSeverity, string> = {
@@ -30,6 +32,16 @@ const severityStyles: Record<WorkItemSeverity, string> = {
   medium: 'bg-chart-2/20 text-chart-2',
   high: 'bg-warning/20 text-warning',
   critical: 'bg-destructive/20 text-destructive',
+}
+
+type SpecChoice = { id: string; title: string; version: number }
+
+/** One wording for a spec's delivery, from the same state the review queue uses. */
+function specDeliveryText(s: AssetRecord['activeSpecs'][number]) {
+  const version = s.deliveredThroughVersion
+  if (s.deliveryState === 'delivered') return version === null ? 'Delivered, version not recorded' : `Delivered through v${version}`
+  const state = s.deliveryState === 'in_flight' ? 'In progress' : 'No delivery recorded'
+  return version === null ? state : `v${version} delivered here${s.deliveryState === 'in_flight' ? ', more in progress' : ''}`
 }
 
 export function AssetRecordSection({
@@ -44,28 +56,71 @@ export function AssetRecordSection({
   const [isPending, startTransition] = useTransition()
   const router = useRouter()
   const [error, setError] = useState('')
-  const [choices, setChoices] = useState<{ workItemId: string; specs: { id: string; title: string; version: number }[] } | null>(null)
-  const [selectedSpec, setSelectedSpec] = useState('')
+  const [adding, setAdding] = useState<{ item: GraduationCandidate; specs: SpecChoice[] } | null>(null)
 
   const active = record.capabilities.filter((c) => c.status === 'active')
   const removed = record.capabilities.filter((c) => c.status === 'removed')
 
-  const graduate = (workItemId: string, sourceSpecId?: string) =>
+  const addToRecord = (item: GraduationCandidate, opts: { sourceSpecId?: string; capabilityId?: string; summary?: string } = {}) =>
     startTransition(async () => {
       setError('')
       try {
-        const linked = sourceSpecId ? [] : await listSpecsAction('', 'work_item', workItemId)
-        if (linked.length > 1) { setChoices({ workItemId, specs: linked }); setSelectedSpec(''); return }
-        await graduateWorkItemAction(workItemId, assetId, sourceSpecId)
-        setChoices(null); router.refresh()
-      } catch (e) { setError(e instanceof Error ? e.message : 'Graduation failed') }
+        await graduateWorkItemAction(item.workItemId, assetId, opts)
+        setAdding(null)
+        router.refresh()
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Could not add it to the record')
+      }
+    })
+
+  // Ask only when there is something to choose: a feature it may improve, or which spec it delivered.
+  const startAdding = (item: GraduationCandidate) =>
+    startTransition(async () => {
+      setError('')
+      try {
+        const specs = await listSpecsAction('', 'work_item', item.workItemId)
+        if (active.length > 0 || specs.length > 1) setAdding({ item, specs })
+        else addToRecord(item)
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Could not load the specs linked to this item')
+      }
     })
 
   return (
     <div className="space-y-4">
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {choices && <div className="space-y-2 rounded-lg border p-4"><p className="text-sm">Choose the spec this capability confirms:</p><select aria-label="Delivered spec" className="w-full rounded border bg-background p-2" value={selectedSpec} onChange={(e) => setSelectedSpec(e.target.value)}><option value="">Choose a spec</option>{choices.specs.map((s) => <option key={s.id} value={s.id}>{s.title} · v{s.version}</option>)}</select><Button disabled={!selectedSpec || isPending} onClick={() => graduate(choices.workItemId, selectedSpec)}>Confirm delivery</Button><Button variant="ghost" onClick={() => setChoices(null)}>Cancel</Button></div>}
-      {record.activeSpecs.length > 0 && <Card><CardHeader><CardTitle className="text-sm">Spec intent and delivery coverage</CardTitle></CardHeader><CardContent><ul className="space-y-3">{record.activeSpecs.map((s) => <li key={s.specId} className="text-sm"><Link href={`/specs/${s.specId}`} className="font-medium hover:underline">{s.specTitle}</Link><p className="text-xs text-muted-foreground">{s.specType}{s.area ? ` · ${s.area}` : ''} · {s.status} · current v{s.currentVersion} · {s.deliveredThroughVersion === null ? 'no delivery confirmed' : `delivery confirmed through v${s.deliveredThroughVersion}`}</p></li>)}</ul></CardContent></Card>}
+      {error && !adding && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {adding && (
+        <AddToRecordDialog
+          key={adding.item.workItemId}
+          item={adding.item}
+          specs={adding.specs}
+          features={active}
+          error={error}
+          isPending={isPending}
+          onClose={() => { setAdding(null); setError('') }}
+          onAdd={(opts) => addToRecord(adding.item, opts)}
+        />
+      )}
+
+      {record.activeSpecs.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm">Specs and what has been delivered</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="space-y-3">
+              {record.activeSpecs.map((s) => (
+                <li key={s.specId} className="text-sm">
+                  <Link href={`/specs/${s.specId}`} className="font-medium hover:underline">{s.specTitle}</Link>
+                  <p className="text-xs text-muted-foreground">
+                    {s.specType}{s.area ? ` · ${s.area}` : ''} · {s.status} · current v{s.currentVersion} · {specDeliveryText(s)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
 
       {canEdit && record.candidates.length > 0 && (
         <Card className="bg-card border-accent/40">
@@ -88,7 +143,7 @@ export function AssetRecordSection({
                     </Link>
                     <p className="text-xs text-muted-foreground">resolved {formatDateShort(c.resolvedAt)}</p>
                   </div>
-                  <Button size="sm" variant="outline" disabled={isPending} onClick={() => graduate(c.workItemId)}>
+                  <Button size="sm" variant="outline" disabled={isPending} onClick={() => startAdding(c)}>
                     <GraduationCap className="mr-1.5 h-3.5 w-3.5" />
                     Add to record
                   </Button>
@@ -103,14 +158,14 @@ export function AssetRecordSection({
       <Card className="bg-card border-border">
         <CardHeader className="pb-2">
           <CardTitle className="text-sm font-medium text-muted-foreground">
-            Capabilities ({active.length})
+            Core features ({active.length})
           </CardTitle>
         </CardHeader>
         <CardContent>
           {active.length === 0 ? (
             <p className="py-4 text-center text-sm text-muted-foreground">
-              Nothing recorded yet. Capabilities enter the record when resolved feature work items graduate —
-              the record captures delivered reality, never plans.
+              Nothing recorded yet. Add resolved features and enhancements here to show what this asset does.
+              The record holds delivered work, never plans.
             </p>
           ) : (
             <ul className="divide-y divide-border">
@@ -237,6 +292,9 @@ function CapabilityRow({
     })
   }
 
+  const latest = capability.deliveries.at(-1)
+  const release = capability.deliveries.findLast((d) => d.releaseName)
+
   const confirmRemove = () =>
     startTransition(async () => {
       await removeCapabilityAction(capability.id, assetId, reason)
@@ -257,10 +315,14 @@ function CapabilityRow({
             {capability.title}
           </button>
           {capability.area && <span className="text-xs text-muted-foreground">{capability.area}</span>}
-          {capability.sourceSpecId && <Link className="text-xs underline" href={`/specs/${capability.sourceSpecId}`}>Spec delivery: v{capability.sourceSpecVersion}</Link>}
-          {capability.originSummary && (
-            <Badge variant="outline" className="text-xs max-w-72" title={capability.originSummary}>
-              <span className="truncate">{capability.originSummary}</span>
+          {latest && (
+            <span className="text-xs text-muted-foreground">
+              {capability.deliveries.length} deliver{capability.deliveries.length === 1 ? 'y' : 'ies'}, latest {formatDateShort(latest.createdAt)}
+            </span>
+          )}
+          {release && (
+            <Badge variant="outline" className="text-xs max-w-56">
+              <span className="truncate">{releaseText(release)}</span>
             </Badge>
           )}
         </div>
@@ -282,6 +344,8 @@ function CapabilityRow({
           <button
             type="button"
             onClick={() => setExpanded(!expanded)}
+            aria-expanded={expanded}
+            aria-label={`${expanded ? 'Hide' : 'Show'} details of ${capability.title}`}
             className="text-muted-foreground hover:text-foreground"
           >
             {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -293,12 +357,17 @@ function CapabilityRow({
           <MarkdownContent>{capability.description}</MarkdownContent>
         </div>
       )}
+      {expanded && capability.deliveries.length > 0 && (
+        <ol aria-label={`Deliveries of ${capability.title}`} className="mt-2 space-y-2 border-l border-border pl-3">
+          {capability.deliveries.map((d) => <DeliveryRow key={d.id} delivery={d} />)}
+        </ol>
+      )}
 
       <Dialog open={editing} onOpenChange={setEditing}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Edit capability</DialogTitle>
-            <DialogDescription>Refine the claim — edits never detach its delivery lineage.</DialogDescription>
+            <DialogTitle>Edit core feature</DialogTitle>
+            <DialogDescription>Describe what the asset does. Its deliveries stay as they are.</DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSave} className="space-y-3">
             <div className="space-y-1.5">
@@ -326,8 +395,8 @@ function CapabilityRow({
           <DialogHeader>
             <DialogTitle>Remove from the record?</DialogTitle>
             <DialogDescription>
-              The capability becomes a tombstone under &quot;Previously&quot; — &quot;used to do X&quot; is
-              record too. Add a one-line reason for the trail.
+              It moves to &quot;Previously&quot;, so the record still shows what the asset used to do.
+              Add a one-line reason.
             </DialogDescription>
           </DialogHeader>
           <Input
@@ -345,5 +414,104 @@ function CapabilityRow({
         </DialogContent>
       </Dialog>
     </li>
+  )
+}
+
+function releaseText(d: CapabilityDelivery) {
+  const name = d.releaseVersion ? `${d.releaseName} (${d.releaseVersion})` : d.releaseName
+  return d.releaseStatus === 'shipped' ? name : `${name}, not shipped yet`
+}
+
+function DeliveryRow({ delivery: d }: { delivery: CapabilityDelivery }) {
+  const link = 'hover:text-foreground hover:underline'
+  const receipt = deletedReceipt(d)
+  return (
+    <li className="text-sm">
+      <span className="text-muted-foreground">{d.kind === 'introduced' ? 'Introduced' : 'Improved'}</span>{' '}
+      {d.workItemId ? <Link href={`/work-items?item=${d.workItemId}`} className="hover:underline">{d.summary}</Link> : d.summary}
+      <p className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+        <span>{formatDateShort(d.createdAt)}</span>
+        {d.codePlanId && <Link href={`/plans/${d.codePlanId}`} className={link}>{d.codePlanTitle}</Link>}
+        {d.releaseId && <Link href={`/releases/${d.releaseId}`} className={link}>{releaseText(d)}</Link>}
+        {d.specId && <Link href={`/specs/${d.specId}`} className={link}>{d.specTitle}{d.specVersion ? ` v${d.specVersion}` : ''}</Link>}
+        {receipt && <span>{receipt}</span>}
+      </p>
+    </li>
+  )
+}
+
+function AddToRecordDialog({
+  item,
+  specs,
+  features,
+  error,
+  isPending,
+  onClose,
+  onAdd,
+}: {
+  item: GraduationCandidate
+  specs: SpecChoice[]
+  features: AssetCapability[]
+  error: string
+  isPending: boolean
+  onClose: () => void
+  onAdd: (opts: { sourceSpecId?: string; capabilityId?: string; summary?: string }) => void
+}) {
+  const [capabilityId, setCapabilityId] = useState('')
+  const [summary, setSummary] = useState(item.title)
+  const [specId, setSpecId] = useState('')
+  const selectClass = 'h-9 w-full rounded-md border border-input bg-background px-2 text-sm'
+  // Features in the item's own area are the likeliest match.
+  const sameArea = (f: AssetCapability) => Number(!!item.area && f.area === item.area)
+  const choices = [...features].sort((a, b) => sameArea(b) - sameArea(a) || a.title.localeCompare(b.title))
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Add to the record</DialogTitle>
+          <DialogDescription>{item.title}</DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault()
+            onAdd({ sourceSpecId: specId || undefined, capabilityId: capabilityId || undefined, summary: capabilityId ? summary : undefined })
+          }}
+        >
+          {features.length > 0 && (
+            <div className="space-y-1.5">
+              <Label htmlFor="record-feature">What did it change?</Label>
+              <select id="record-feature" className={selectClass} value={capabilityId} onChange={(e) => setCapabilityId(e.target.value)}>
+                <option value="">It is a new core feature</option>
+                <optgroup label="It improves">
+                  {choices.map((f) => <option key={f.id} value={f.id}>{f.title}</option>)}
+                </optgroup>
+              </select>
+            </div>
+          )}
+          {capabilityId && (
+            <div className="space-y-1.5">
+              <Label htmlFor="record-summary">What it added, in one line</Label>
+              <Input id="record-summary" value={summary} onChange={(e) => setSummary(e.target.value)} required />
+            </div>
+          )}
+          {specs.length > 1 && (
+            <div className="space-y-1.5">
+              <Label htmlFor="record-spec">Spec it delivered</Label>
+              <select id="record-spec" className={selectClass} value={specId} onChange={(e) => setSpecId(e.target.value)} required>
+                <option value="">Choose a spec</option>
+                {specs.map((s) => <option key={s.id} value={s.id}>{s.title} · v{s.version}</option>)}
+              </select>
+            </div>
+          )}
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+            <Button type="submit" disabled={isPending}>{isPending ? 'Adding…' : 'Add to record'}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }

@@ -17,10 +17,11 @@ a key from **Settings → API Keys**.
      it is your blast radius), and the plans touching it now.
    - `get_asset_history`: releases, delivered plans, design notes, debt
      movement, and spec arrivals and revisions.
-   - `get_asset_record`: what the asset does today (capabilities with their
-     delivery lineage), open known issues, pattern decisions, and active
-     specs. A spec whose `currentVersion` is ahead of its
-     `deliveredThroughVersion` describes something not built yet.
+   - `get_asset_record`: what the asset does today (capabilities with the
+     `deliveries` that built them), open known issues, pattern decisions, and
+     active specs. A spec whose `currentVersion` is ahead of its
+     `deliveredThroughVersion` describes something not built yet. When that
+     is null, `deliveryState` says whether the work was delivered.
    - `get_tech_debt_register` for the product: what's known to be rotten.
 3. **Check for work in flight**: `list_code_plans` for the product, and
    `list_work_items` with `status: in_progress`. If an active plan or an item

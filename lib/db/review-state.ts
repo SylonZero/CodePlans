@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { db } from './index'
 import { planTaskRows } from './plan-tasks'
-import { assetCapabilities, codePlans, reviewParticipants, reviews, specLinks, specRevisions, specs } from './schema'
+import { assetCapabilities, assetCapabilityDeliveries, codePlans, reviewParticipants, reviews, specLinks, specRevisions, specs } from './schema'
 import type { ReviewState, ReviewSubjectType } from './schema.sqlite'
 import type { NotificationInput } from './notifications'
 
@@ -175,25 +175,31 @@ export async function bumpPlanRevision(planId: string, actorId?: string) {
  *  - delivered: a plan completed and none is still draft or active;
  *  - in_flight: a plan is active or has started work;
  *  - not_started: otherwise, including specs with no such plans.
- * `pinnedVersion` is the newest spec version a completed plan's delivery
- * recorded (via graduated capabilities), when known.
+ * `pinnedVersion` is the newest spec version a delivery in an asset's record
+ * names, whichever plan made it; null when none does, even if the work is
+ * delivered. Removed capabilities count: the version was still delivered.
+ * With `assetId`, only that asset's deliveries set it; the state never changes.
+ *
+ * This is the only definition of "delivered" for a spec. Don't derive it
+ * from capabilities or plans elsewhere.
  */
 export type DeliveryState = 'not_started' | 'in_flight' | 'delivered'
 export type SpecDelivery = { deliveryState: DeliveryState; plans: { draft: number; active: number; completed: number }; pinnedVersion: number | null }
 
-export async function specDeliveries(specIds: string[]): Promise<Map<string, SpecDelivery>> {
+export async function specDeliveries(specIds: string[], assetId?: string): Promise<Map<string, SpecDelivery>> {
   const out = new Map<string, SpecDelivery>()
   for (const id of specIds) out.set(id, { deliveryState: 'not_started', plans: { draft: 0, active: 0, completed: 0 }, pinnedVersion: null })
   if (!specIds.length) return out
   const links = (await db.select().from(specLinks).where(and(inArray(specLinks.specId, specIds), eq(specLinks.targetType, 'code_plan'))))
     .filter((l) => l.relationshipType === 'creates' || l.relationshipType === 'revises')
-  if (!links.length) return out
   const planIds = [...new Set(links.map((l) => l.targetId))]
   const [plans, started, pins] = await Promise.all([
-    db.select({ id: codePlans.id, status: codePlans.status }).from(codePlans).where(inArray(codePlans.id, planIds)),
+    planIds.length ? db.select({ id: codePlans.id, status: codePlans.status }).from(codePlans).where(inArray(codePlans.id, planIds)) : [],
     planTaskRows(planIds, ['in_progress', 'done']),
-    db.select({ specId: assetCapabilities.sourceSpecId, planId: assetCapabilities.originCodePlanId, version: assetCapabilities.sourceSpecVersion }).from(assetCapabilities)
-      .where(and(inArray(assetCapabilities.sourceSpecId, specIds), isNotNull(assetCapabilities.sourceSpecVersion))),
+    db.select({ specId: assetCapabilityDeliveries.specId, version: assetCapabilityDeliveries.specVersion }).from(assetCapabilityDeliveries)
+      .innerJoin(assetCapabilities, eq(assetCapabilityDeliveries.capabilityId, assetCapabilities.id))
+      .where(and(inArray(assetCapabilityDeliveries.specId, specIds), isNotNull(assetCapabilityDeliveries.specVersion),
+        assetId ? eq(assetCapabilities.assetId, assetId) : undefined)),
   ])
   const status = new Map(plans.map((p) => [p.id, p.status as string]))
   const hasStarted = new Set(started.map((t) => t.planId))
@@ -203,8 +209,7 @@ export async function specDeliveries(specIds: string[]): Promise<Map<string, Spe
     const counts = { draft: count('draft'), active: count('active'), completed: count('completed') }
     const deliveryState: DeliveryState = counts.completed > 0 && counts.draft === 0 && counts.active === 0 ? 'delivered'
       : counts.active > 0 || counts.completed > 0 || mine.some((pid) => hasStarted.has(pid)) ? 'in_flight' : 'not_started'
-    const completed = new Set(mine.filter((pid) => status.get(pid) === 'completed'))
-    const pinned = pins.filter((p) => p.specId === id && p.planId && completed.has(p.planId)).map((p) => p.version!)
+    const pinned = pins.filter((p) => p.specId === id).map((p) => p.version!)
     out.set(id, { deliveryState, plans: counts, pinnedVersion: pinned.length ? Math.max(...pinned) : null })
   }
   return out

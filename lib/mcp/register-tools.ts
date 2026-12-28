@@ -1626,7 +1626,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'get_asset_record',
-      "An asset's living record of delivered reality: capabilities (graduated claims with delivery lineage), known issues (open bugs/UX items), the debt register (open tech debt), and graduation candidates (resolved feature work not yet in the record). Read this to learn what an asset actually does today — capabilities contain delivered or verified work. activeSpecs is a separate intent section with currentVersion and deliveredThroughVersion (null means no confirmed delivery).",
+      "An asset's living record of delivered reality: capabilities (what it does, shown in the app as Core features), known issues (open bugs/UX items), the debt register (open tech debt), and graduation candidates (resolved feature work not yet in the record). Read this to learn what an asset actually does today — capabilities contain delivered or verified work. Each capability has deliveries, oldest first: the one that introduced it and any that improved it, each with its work item, plan, spec version and the plan's current release (check releaseStatus: it may not have shipped yet). activeSpecs is a separate intent section with currentVersion, deliveryState (not_started, in_flight or delivered, from the plans that create or revise the spec) and deliveredThroughVersion (the newest version delivered on this asset; null means no version was recorded, even when deliveryState is delivered).",
       { assetId: z.string() },
       async ({ assetId }, extra) => {
         const record = await getAssetRecord(assetId, uid(extra))
@@ -1636,7 +1636,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'graduate_work_item',
-      "Graduate a resolved feature/enhancement work item into its asset's record as a capability, carrying delivery lineage (work item, plan, release). Idempotent — re-graduating returns the existing capability. Pins a spec version: by default the latest approved version when the current text has not been approved, otherwise the current one; pass sourceSpecVersion to choose. When several specs are linked, sourceSpecId is required. Fails for unresolved items, bugs/debt, or items without a target asset.",
+      "Graduate a resolved feature/enhancement work item into its asset's record as a new capability, with the delivery that introduced it (work item, delivering plan, spec version; the release follows the plan). Idempotent: an item already in the record returns the capability it belongs to. Pins a spec version: by default the latest approved version when the current text has not been approved, otherwise the current one; pass sourceSpecVersion to choose. When several specs are linked, sourceSpecId is required. Fails for unresolved items, bugs/debt, or items without a target asset.",
       { workItemId: z.string(), sourceSpecId: z.string().optional(), sourceSpecVersion: z.number().int().positive().optional() },
       async ({ workItemId, sourceSpecId, sourceSpecVersion }, extra) => {
         await requireWriteTo(extra, { workItemId })

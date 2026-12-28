@@ -112,8 +112,10 @@ The service enforces polymorphic target existence and product ownership.
 Native deletion paths clean up target links; unlinking never erases timeline
 events. Imported root specs have a partial unique index on product/source URL.
 A superseding document retains provenance without preventing import reruns.
-`asset_capabilities.sourceSpecId` (nullable FK) and `sourceSpecVersion`
-(nullable integer) pin the spec version confirmed by graduation.
+`asset_capability_deliveries.specId` (nullable FK) and `specVersion`
+(nullable integer) pin the spec version each delivery confirmed.
+`specDeliveries` (`lib/db/review-state.ts`) is the only definition of a spec's
+delivery: state from plans linked `creates`/`revises`, version from these rows.
 
 `lib/db/specs.ts` implements product-scoped create/get/list/update/supersede/
 link/unlink operations. Updates increment the version, with an optional
@@ -232,7 +234,8 @@ How sync keeps provenance straight:
 | `releases` | Delivery grouping above plans: `status` planned/in_progress/shipped/abandoned (explicit — shipping is a human act), `shippedAt`, tags, provenance columns. `code_plans.releaseId` (nullable, set-null) attaches a plan to at most one release |
 | `release_assets` | Per-asset version stamp: `version`, `notes` (unique release+asset). Shipped releases' stamps become version tick marks in asset history |
 | `asset_design_log` | Curated design notes per asset: markdown `body`, optional `releaseId`/`codePlanId` anchors, `authorKind` user/agent + `authorId` |
-| `asset_capabilities` | (v0.4.4, asset-record-spec §5.1) Capability claims with receipts: `status` active/removed (tombstones, never deletes), `source` graduated/reconciled, origin FKs (work item — partial-unique, plan, release — all set-null) + `originSummary` text that survives FK nulling, `verifiedAt`, `removedAt` |
+| `asset_capabilities` | (v0.4.4, asset-record-spec §5.1) Capability claims with receipts: `status` active/removed (tombstones, never deletes), `source` graduated/reconciled, `verifiedAt`, `removedAt`. The origin and source-spec columns are the old single receipt: still written so a rollback is safe, no longer read |
+| `asset_capability_deliveries` | What built a capability, one row per delivered work item: `kind` introduced/improved, one-line `summary`, `workItemId` (partial-unique: an item backs at most one capability), `codePlanId`, `specId` + `specVersion` (all FKs set-null) and `originSummary` text that survives FK nulling. Cascades with the capability. The release and version are read through the plan |
 
 ---
 
@@ -280,7 +283,7 @@ How sync keeps provenance straight:
 | `getReleases(userId, filters?)` | `ReleaseListRow[]` | Org-aware; filters: `productId`, `status`; asset/version chips + plan counts + deduped derived work-item counts |
 | `getRelease(id, userId)` | `ReleaseDetail` \| `null` | Org-scope guarded; assets & versions, attached plans with progress, derived work items, per-asset PR chips |
 | `getSuggestedReleaseAssets(releaseId)` | `ReleaseAssetChip[]` | Assets targeted by attached plans but not yet stamped on the release |
-| `getAssetRecord(assetId, userId)` | `AssetRecord` \| `null` | Org-scope guarded; capabilities (incl. tombstones), derived known issues (open bug/ux) & debt register (open tech_debt), graduation candidates (resolved feature/enhancement not yet graduated) |
+| `getAssetRecord(assetId, userId)` | `AssetRecord` \| `null` | Org-scope guarded; capabilities (incl. tombstones) with their `deliveries`, active specs with `deliveryState` and this asset's delivered version from `specDeliveries`, derived known issues (open bug/ux) & debt register (open tech_debt), graduation candidates (resolved feature/enhancement not yet graduated) |
 | `getAssetInventory(userId, filters?)` | `AssetInventory` | Org-aware; optional `productId` scope. Every visible asset with effective debt score, open item/debt counts, active plan targets, capability count, latest shipped version stamp, owners — plus the dependency edges among them (edges leaving the scope are dropped) |
 
 ---
@@ -313,8 +316,9 @@ How sync keeps provenance straight:
 | `setReleaseAsset(releaseId, assetId, data?)` | none | Upserts the per-asset version stamp |
 | `removeReleaseAsset(releaseId, assetId)` | none | Returns `{ id }` or null |
 | `createDesignNote(data)` / `updateDesignNote` / `deleteDesignNote` | none | `authorKind` defaults `user`; MCP sets `agent`; creation can atomically revise a spec using `revisesSpecId`, `revisedSpecBody`, and optional `expectedSpecVersion` |
-| `graduateWorkItem(workItemId, sourceSpecId?)` | none | Validates resolved + feature/enhancement + has asset; idempotent per work item; composes `originSummary` from item → first linked plan → that plan's release stamp; pins the linked spec version (explicit choice required for multiple specs); retries preserve the original receipt |
+| `graduateWorkItem(workItemId, sourceSpecId?, actor?, { sourceSpecVersion, capabilityId, summary }?)` | none | Validates resolved + feature/enhancement + has asset; idempotent per work item; creates a capability with an `introduced` delivery, or with `capabilityId` adds an `improved` one to an active capability on the same asset; names the linked plan completed last (else an active or draft one, never a cancelled one); pins the linked spec version (explicit choice required for multiple specs); retries preserve the original receipt |
 | `moveAsset(assetId, targetProductId)` | at caller layer (both products) | (v0.4.6) Blocked while specs on the asset or its work items would cross product boundaries, or while draft/active plans target the asset (returns `blockingPlans`); work items follow the asset; history (stamps, completed-plan links, capabilities, design log) untouched; no-op if already there |
+| `refreshReceipts({ releaseId } \| { codePlanId })` | none | (`lib/db/capability-deliveries.ts`) Rewrites `originSummary` when a plan joins or leaves a release, or a release ships, is renamed or restamped; not on release deletion, so the text still names it |
 | `updateCapability(id, data)` | none | Edits title/description/area; lineage untouched |
 | `removeCapability(id, reason?)` | none | Tombstone: `status='removed'` + `removedAt`; reason appended to description as `**Removed:**` |
 
@@ -411,7 +415,7 @@ Two tabs: **Assets** and **Code Plans**.
 #### `/assets` — Asset Atlas (v0.4.5; future phases in `docs/specs/asset-atlas-spec.md`)
 Top-level inventory of every visible asset (respects the global product scope + `?product=`), with a stats strip (totals, health breakdown, open debt, active plan targets), search (name/tag), and type/health filters. Three views:
 - **Map** (default) — a system map drawn live from the inventory: columns are **products or layers** (v0.4.6 toggle; auto-defaults to Layer columns when a single product is in scope, since the product axis degenerates to one column), assets as nodes (type icon, name, shipped-version chip), `asset_dependencies` edges as curves (line style per dependency type: solid depends_on, dashed integrates_with, dotted aggregates, arrowheads at the target). Layer columns order by the taxonomy (edge → frontend → backend → domain → data → infra → shared, unknown layers appended); in Layer mode with multi-product scope, node sublabels show the product. **Lenses** recolor node accents and detail lines by Health, Debt (effective score thresholds 25/50), or Activity (active plan targets). Hovering an asset highlights its edges and neighbors and dims the rest (blast radius); click navigates to the asset. Hand-rolled deterministic layout (barycenter-ordered columns) — HTML nodes over an SVG underlay, no graph library.
-- **Grid** — cards: type icon, product, health dot, version chip, active plans / open debt / capabilities counts, debt-score bar, owners.
+- **Grid** — cards: type icon, product, health dot, version chip, active plans / open debt / core feature counts, debt-score bar, owners.
 - **Table** — sortable by name/product/debt/active plans/last shipped.
 
 #### `/assets/[id]` — Asset Detail (v0.3.25)
@@ -420,7 +424,7 @@ Header (type/health badges, current version chip from latest shipped release, re
 - **Specs** — native spec picker/creator and linked documents with type, area, status, and version; opens the shared spec editor.
 - **Work Items / Tech Debt / Code Plans / Dependencies** — the asset's slices of the existing views (plans with per-asset branch/PR chips)
 - **History** (v0.4.0–v0.4.2) — reverse-chronological timeline projected from existing rows: shipped releases as version tick marks (with a sticky version ladder), completed plans, resolved work items, debt movement, spec link/update snapshots, and design-log entries (expandable markdown, agent badge for MCP-authored notes, "via plan" anchor chips). Filter chips per entry kind. "Add design note" side panel with optional release/plan anchors and (flagged) AI draft-from-plan.
-- **Record** (v0.4.4) — the asset's current-state register: a candidates banner ("N resolved features can join this asset's record" with graduation and explicit source-spec selection when multiple specs are linked), capabilities list (lineage chip from `originSummary`, verification freshness dot, expandable markdown, edit dialog, remove-with-reason dialog), derived **Known issues** (open bug/ux) and **Debt register** (open tech_debt) cards, and a struck-through **Previously** card for tombstoned capabilities. A separate **Active Specs** section shows draft/active intent with current and delivered-through versions (null when no receipt exists); capabilities show their pinned spec version.
+- **Record** (v0.4.4) — the asset's current-state register: a candidates banner ("N resolved features can join this asset's record" with a dialog asking whether the item is new or improves an existing core feature, and which spec it delivered when several are linked), **Core features** list (delivery count and latest release, verification freshness dot, expandable markdown and deliveries, edit dialog, remove-with-reason dialog), derived **Known issues** (open bug/ux) and **Debt register** (open tech_debt) cards, and a struck-through **Previously** card for tombstoned capabilities. A separate specs section shows draft/active intent with the current version and one delivery line ("Delivered, version not recorded" when no delivery names a version).
 
 #### `/specs/[id]` — Native Spec
 Product-authorized reader and TipTap editor with type/area/review metadata,

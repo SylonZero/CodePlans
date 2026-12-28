@@ -45,7 +45,7 @@ channel: in-app, email and Slack. The defaults are:
 | Work item assigned, Task assigned | ✔ | ✔ | |
 | Plan activated, Plan completed | ✔ | | ✔ |
 | Plan created, PR merged (seen by a connector sync) | ✔ | | |
-| Plan targets your asset, Capability graduated, Design note | ✔ | | |
+| Plan targets your asset, Capability graduated or improved, Design note | ✔ | | |
 | Release shipped | ✔ | ✔ | ✔ |
 | Responsibility assigned | ✔ | ✔ | |
 | Integration error *(required, admins only)* | ✔ | ✔ | |

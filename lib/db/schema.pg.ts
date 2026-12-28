@@ -375,6 +375,35 @@ export const assetCapabilities = pgTable('asset_capabilities', {
   uniqueIndex('asset_capabilities_origin_item_idx').on(t.originWorkItemId).where(sql`${t.originWorkItemId} IS NOT NULL`),
 ])
 
+// What built a capability: one row per delivered work item, the first
+// `introduced`, later ones `improved`. The release is read through the plan, so
+// one attached afterwards still shows. The origin_* and source_spec_* columns on
+// asset_capabilities are the old single receipt: written for rollback, not read.
+export const assetCapabilityDeliveries = pgTable('asset_capability_deliveries', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  capabilityId: uuid('capability_id').notNull().references(() => assetCapabilities.id, { onDelete: 'cascade' }),
+  workItemId: uuid('work_item_id').references(() => workItems.id, { onDelete: 'set null' }),
+  codePlanId: uuid('code_plan_id').references(() => codePlans.id, { onDelete: 'set null' }),
+  kind: text('kind').$type<'introduced' | 'improved'>().notNull(),
+  // One line: what this delivery added.
+  summary: text('summary').notNull().default(''),
+  specId: uuid('spec_id').references(() => specs.id, { onDelete: 'set null' }),
+  specVersion: integer('spec_version'),
+  // Receipt text that outlives the rows it names.
+  originSummary: text('origin_summary').notNull().default(''),
+  createdById: uuid('created_by_id').references(() => users.id, { onDelete: 'set null' }),
+  createdByKind: text('created_by_kind'),
+  updatedById: uuid('updated_by_id').references(() => users.id, { onDelete: 'set null' }),
+  updatedByKind: text('updated_by_kind'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('asset_capability_deliveries_capability_idx').on(t.capabilityId),
+  index('asset_capability_deliveries_plan_idx').on(t.codePlanId),
+  index('asset_capability_deliveries_spec_idx').on(t.specId),
+  // A work item backs at most one capability.
+  uniqueIndex('asset_capability_deliveries_item_idx').on(t.workItemId).where(sql`${t.workItemId} IS NOT NULL`),
+])
+
 // Curated, backward-looking record: what a change meant for an asset's design.
 // The forward-looking scratchpad stays in assets.notes. Agents are first-class
 // authors here (authorKind) — recorded via MCP at plan-completion time.

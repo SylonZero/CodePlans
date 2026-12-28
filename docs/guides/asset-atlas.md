@@ -62,7 +62,7 @@ does and History says how it got there.
 ## Grid & Table
 
 The **Grid** shows each asset as a card: health dot, version chip, active
-plan / open debt / capability counts, a debt-score bar, and owner avatars —
+plan / open debt / core feature counts, a debt-score bar, and owner avatars —
 the browsing view. The **Table** is the dense view: sortable by name,
 product, debt score, active plans, or last-shipped date. Sorting by debt
 descending is the de-facto debt review; sorting by last shipped ascending

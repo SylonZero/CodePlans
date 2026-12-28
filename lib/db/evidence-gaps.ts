@@ -1,10 +1,11 @@
 import { and, eq, inArray, isNull, lte } from 'drizzle-orm'
 import { db } from './index'
 import {
-  assetCapabilities, assetOwners, assets, codePlanAssets, codePlans, productMembers, releaseAssets, releases, specLinks, specs, workItems,
+  assetOwners, assets, codePlanAssets, codePlans, productMembers, releaseAssets, releases, specLinks, specs, workItems,
 } from './schema'
 import { isApprovedNow, lastApprovedVersion } from './review-state'
 import { getWorkflowLevel } from './workflow'
+import { recordedWorkItems } from './capability-deliveries'
 
 /**
  * Missing evidence, made actionable: checks that find records whose delivery
@@ -90,11 +91,9 @@ export async function getEvidenceGaps(productIds: string[]): Promise<EvidenceGap
   const cutoff = new Date(Date.now() - GRADUATION_GRACE_DAYS * 86_400_000)
   const resolved = await db.select({ item: workItems, assetName: assets.name }).from(workItems).innerJoin(assets, eq(workItems.assetId, assets.id))
     .where(and(inArray(workItems.productId, productIds), eq(workItems.status, 'resolved'), inArray(workItems.type, ['feature', 'enhancement']), lte(workItems.updatedAt, cutoff)))
-  const graduated = resolved.length
-    ? new Set((await db.select({ id: assetCapabilities.originWorkItemId }).from(assetCapabilities).where(inArray(assetCapabilities.originWorkItemId, resolved.map((r) => r.item.id)))).map((r) => r.id))
-    : new Set<string | null>()
+  const recorded = await recordedWorkItems(resolved.map((r) => r.item.id))
   const resolvedOwners = await ownersByAsset(resolved.map((r) => r.item.assetId!))
-  for (const r of resolved.filter((x) => !graduated.has(x.item.id))) {
+  for (const r of resolved.filter((x) => !recorded.has(x.item.id))) {
     gaps.push({ key: `ungraduated_feature:${r.item.id}`, kind: 'ungraduated_feature', title: r.item.title,
       detail: `Resolved on ${r.assetName} but not in its record`, url: `/assets/${r.item.assetId}`, productId: r.item.productId,
       responsible: (resolvedOwners.get(r.item.assetId!) ?? []).map((userId) => ({ userId, reason: `code_owner:${r.assetName}` })) })
