@@ -6,16 +6,18 @@ import {
   emailOptedOut, getEffectiveRules, mutesFor, markChannelResult, resolveChannel, resolveChannelById, type ResolvedChannel,
 } from './notification-settings'
 import { ForbiddenError, isOrgAdmin } from './authz'
+import { productViewerIds } from './product-access'
 import type { ArtifactActor } from './attribution'
 import { renderEmail, renderSlack } from '@/lib/notify/templates'
 import { DeliveryError, postSlackWebhook, sendResendEmail } from '@/lib/notify/transports'
 
 /**
- * One way out for every notification. publish() applies the workspace's rules
- * (is the event on, which channels), writes in-app rows, and queues email and
- * Slack in the notification_deliveries outbox. processDeliveries() sends what
- * is due, after the response or from /api/cron/notifications, retrying with
- * backoff. Nothing here throws into the mutation that caused the event.
+ * One way out for every notification. publish() leaves out people who can't see
+ * the product, applies the workspace's rules (is the event on, which channels),
+ * writes in-app rows, and queues email and Slack in the
+ * notification_deliveries outbox. processDeliveries() sends what is due, after
+ * the response or from /api/cron/notifications, retrying with backoff. Nothing
+ * here throws into the mutation that caused the event.
  */
 
 export const MAX_ATTEMPTS = 5
@@ -62,7 +64,7 @@ export async function publish(rows: NotificationInput[], ctx: PublishContext = {
     const byAgent = ctx.actorKind === 'agent'
     const on = (type: string) => { const r = rule(type); return r.enabled && (!byAgent || r.includeAgents) ? r : null }
 
-    const wanted = rows.filter((r) => r.userId && r.userId !== r.actorId && on(r.eventType))
+    const wanted = await dropWithoutAccess(rows.filter((r) => r.userId && r.userId !== r.actorId && on(r.eventType)), ctx.productId)
     const kept = (await dropMuted(wanted, rule)).map((r) => ({ ...r, eventId: r.eventId ?? ctx.eventId ?? null }))
     const created = await createNotificationRows(kept.filter((r) => on(r.eventType)!.inApp))
     if (!organizationId) return { inApp: created.length, queued: 0 }
@@ -108,6 +110,20 @@ export async function publish(rows: NotificationInput[], ctx: PublishContext = {
     console.error('[notifications] publish failed:', err)
     return { inApp: 0, queued: 0 }
   }
+}
+
+/**
+ * Leave out people who can't see the product a notification is about. Owners,
+ * assignees, reviewers, approvers and thread authors keep those ties after
+ * their access is removed, so every recipient is checked, required events included.
+ */
+async function dropWithoutAccess(rows: NotificationInput[], fallbackProductId?: string | null) {
+  const productOf = (r: NotificationInput) => r.productId ?? fallbackProductId ?? null
+  const viewers = await productViewerIds([...new Set(rows.map(productOf).filter((id): id is string => !!id))])
+  return rows.filter((r) => {
+    const productId = productOf(r)
+    return !productId || viewers.get(productId)!.has(r.userId)
+  })
 }
 
 /** The asset a subject belongs to, when it has exactly one (an asset, or a work item on one). */

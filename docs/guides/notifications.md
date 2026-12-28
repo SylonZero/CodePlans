@@ -62,6 +62,11 @@ managers, reviewers, authors, assignees), as described in
 [My Work](my-work.md). Slack gets one post per event for the whole channel.
 Email goes to each person who would be told in-app.
 
+Nobody is told in-app or by email about a product they can't open. If a
+product is limited to selected members, people who aren't on its list get no
+notifications about it, even if they own or are assigned something in it.
+Notifications they already had are hidden while they have no access.
+
 ## Personal email settings
 
 Anyone can open **Settings → Notifications** to turn off all email, or email

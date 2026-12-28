@@ -2,9 +2,6 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { authAdapter } from '@/lib/auth'
 import { getProduct, getCodePlans, getProductDependencyEdges, getTeamMembers } from '@/lib/db/queries'
-import { db } from '@/lib/db'
-import { users } from '@/lib/db/schema'
-import { eq } from 'drizzle-orm'
 import { DependenciesSection } from './dependencies-section'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -22,6 +19,7 @@ import { PlanCreatePanel } from '../../plans/plan-create-panel'
 import { PeopleSection } from './people-section'
 import { WorkflowCard } from './workflow-card'
 import { getWorkflowLevel, getOrgWorkflowDefault, availableWorkflowLevels, getAgentDecisions, getOrgAgentDecisionsDefault } from '@/lib/db/workflow'
+import { getProductAudience } from '@/lib/db/comments'
 import { getProductPeople, canManageResponsibilities } from '@/lib/db/responsibilities'
 import { canEditProduct } from '@/lib/db/authz'
 import { getProductAccessSettings, canManageProductAccess } from '@/lib/db/product-access'
@@ -42,13 +40,12 @@ export default async function ProductDetailPage({ params }: { params: Promise<{ 
   const productPlans = await getCodePlans(user.id, { productId: product.id, includeArchived: true })
   const dependencyEdges = await getProductDependencyEdges(product.id)
 
-  // People who can be assigned come from the product's org, not the viewer's current one.
+  // The product's org, not the viewer's current one.
   const productOrgId = product.organizationId ?? null
   const teamMembers = productOrgId ? await getTeamMembers(productOrgId) : []
-  const creator = productOrgId ? null : await db.query.users.findFirst({ where: eq(users.id, product.creatorId) })
-  const memberList = productOrgId
-    ? teamMembers.map((m) => ({ id: m.userId, name: m.user.name }))
-    : creator ? [{ id: creator.id, name: creator.name }] : []
+  // Anyone in the workspace can be given access; owners and responsibilities go to people who have it.
+  const memberList = teamMembers.map((m) => ({ id: m.userId, name: m.user.name }))
+  const audience = (await getProductAudience(product.id, { includeArchived: true })).map((u) => ({ id: u.id, name: u.name }))
   const [people, canManagePeople, workflow, orgDefault, accessSettings, canManageAccess, agentDecisions, orgAgentDecisions, canEdit] = await Promise.all([
     getProductPeople(product.id, user.id),
     canManageResponsibilities(user.id, product.id),
@@ -121,7 +118,7 @@ export default async function ProductDetailPage({ params }: { params: Promise<{ 
         />
 
         <TabsContent value="assets" className="space-y-6">
-          <AssetsSection assets={product.assets} productId={product.id} productSlug={slug} members={memberList} canManageOwners={canManagePeople && !product.archivedAt} />
+          <AssetsSection assets={product.assets} productId={product.id} productSlug={slug} members={audience} canManageOwners={canManagePeople && !product.archivedAt} />
         </TabsContent>
 
         <TabsContent value="dependencies" className="space-y-6">
@@ -150,7 +147,7 @@ export default async function ProductDetailPage({ params }: { params: Promise<{ 
             productSlug={slug}
             members={people.members}
             codeOwners={people.codeOwners}
-            candidates={memberList}
+            candidates={audience}
             canManage={canManagePeople && !product.archivedAt}
           />
         </TabsContent>

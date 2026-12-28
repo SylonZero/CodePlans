@@ -5,7 +5,7 @@ import { authAdapter } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { users } from '@/lib/db/schema'
 import { eq } from 'drizzle-orm'
-import { getCodePlan, getCodePlans, getTeamMembers, getWorkItems, getAssetOptions, getImpactedAssets, getIntegrations, getReleases } from '@/lib/db/queries'
+import { getCodePlan, getCodePlans, getWorkItems, getAssetOptions, getImpactedAssets, getIntegrations, getReleases } from '@/lib/db/queries'
 import { PlanReleasePicker } from './plan-release-picker'
 import { PlanAssetsSection } from './plan-assets-section'
 import { PlanDescriptionCard } from './plan-description-card'
@@ -68,8 +68,7 @@ export default async function PlanDetailPage({ params, searchParams }: {
   if (!plan) notFound()
 
   const profile = await db.query.users.findFirst({ where: eq(users.id, user.id) })
-  const [teamMembers, linkedItems, assetOptions, impactedAssets, orgIntegrations, allPlans, productReleases] = await Promise.all([
-    profile?.organizationId ? getTeamMembers(profile.organizationId) : Promise.resolve([]),
+  const [linkedItems, assetOptions, impactedAssets, orgIntegrations, allPlans, productReleases] = await Promise.all([
     getWorkItems(user.id, { planId: id }),
     getAssetOptions(user.id),
     getImpactedAssets(id),
@@ -87,6 +86,7 @@ export default async function PlanDetailPage({ params, searchParams }: {
   const taskStart = canEdit && plan.status === 'active'
     ? await checkActivation({ subjectType: 'code_plan', subjectId: id, transition: 'start_task', actor: { id: user.id } })
     : null
+  const members = audience.map((u) => ({ id: u.id, name: u.name }))
   const needs = approvalNeeds(review)
   const openThreads = threads.filter((t) => !t.resolvedAt).length
   const otherPlans = allPlans
@@ -155,7 +155,7 @@ export default async function PlanDetailPage({ params, searchParams }: {
             externalUrl={plan.externalUrl}
             connections={orgIntegrations.map((c) => ({ id: c.id, name: c.name, provider: c.provider }))}
           />
-          <PlanEditSheet plan={plan} members={teamMembers.map((m) => ({ id: m.userId, name: m.user.name }))} />
+          <PlanEditSheet plan={plan} members={members} />
           <PlanStatusButtons plan={plan} activation={activation} openWorkItems={plan.status === 'active' ? await getOpenWorkItemsForPlan(plan.id) : []}
             record={plan.status === 'active' ? await getCloseOutRecordForPlan(plan.id) : undefined} />
           <DeletePlanButton
@@ -254,7 +254,7 @@ export default async function PlanDetailPage({ params, searchParams }: {
             <TabsTrigger value="work-items">Work Items ({linkedItems.length})</TabsTrigger>
             <TabsTrigger value="discussion">Discussion{openThreads ? ` (${openThreads})` : ''}</TabsTrigger>
           </TabsList>
-          <AddTaskDialog plan={plan} teamMembers={teamMembers} />
+          <AddTaskDialog plan={plan} members={members} />
         </div>
 
         <TabsContent value="overview" className="mt-4 space-y-6">
@@ -290,7 +290,8 @@ export default async function PlanDetailPage({ params, searchParams }: {
             workItems={plan.workItemGroups}
             planId={plan.id}
             planTitle={plan.title}
-            members={teamMembers.map((m) => ({ id: m.userId, name: m.user.name }))}
+            members={members}
+            assignees={plan.assignees}
             otherPlans={otherPlans}
           />
         </TabsContent>
@@ -348,7 +349,7 @@ export default async function PlanDetailPage({ params, searchParams }: {
 
         <TabsContent value="discussion" className="mt-4">
           <CommentsPanel subjectType="code_plan" subjectId={id} threads={threads} currentUserId={user.id} canModerate={canEdit}
-            currentVersion={plan.revision} path={`/plans/${id}`} audience={audience.map((u) => ({ id: u.id, name: u.name }))} />
+            currentVersion={plan.revision} path={`/plans/${id}`} audience={members} />
         </TabsContent>
 
         <TabsContent value="work-items" className="mt-4">

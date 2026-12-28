@@ -1,8 +1,6 @@
 import { authAdapter } from '@/lib/auth'
-import { getWorkItems, getCodePlans, getProducts, getAssetOptions, getAssetDebtInfo, getTeamMembers } from '@/lib/db/queries'
-import { db } from '@/lib/db'
-import { users } from '@/lib/db/schema'
-import { eq } from 'drizzle-orm'
+import { getWorkItems, getCodePlans, getProducts, getAssetOptions, getAssetDebtInfo } from '@/lib/db/queries'
+import { getProductAudiences } from '@/lib/db/comments'
 import { getProductScope } from '@/lib/product-scope'
 import { WorkItemsClient } from './work-items-client'
 
@@ -20,9 +18,8 @@ export default async function WorkItemsPage() {
     getAssetDebtInfo(user.id),
   ])
 
-  const profile = await db.query.users.findFirst({ where: eq(users.id, user.id) })
-  const teamMembers = profile?.organizationId ? await getTeamMembers(profile.organizationId) : []
-  const memberList = teamMembers.map((m) => ({ id: m.userId, name: m.user.name }))
+  const audiences = await getProductAudiences(products.map((p) => p.id))
+  const membersByProduct = Object.fromEntries([...audiences].map(([id, people]) => [id, people.map((u) => ({ id: u.id, name: u.name }))]))
 
   const planList = plans
     .filter((p) => p.status === 'draft' || p.status === 'active')
@@ -37,7 +34,7 @@ export default async function WorkItemsPage() {
         products={productList}
         assets={assetOptions}
         assetDebtInfo={assetDebtInfo}
-        members={memberList}
+        membersByProduct={membersByProduct}
         scopedProductId={scope}
         currentUserId={user.id}
       />

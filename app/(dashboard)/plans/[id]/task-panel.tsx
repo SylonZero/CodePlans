@@ -34,6 +34,7 @@ import { Slider } from '@/components/ui/slider'
 import { toast } from 'sonner'
 import type { TaskStatus } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { withCurrentPerson } from '@/lib/people'
 import { createTaskAction, updateTaskAction, deleteTaskAction } from '../../actions'
 
 export type TaskRow = {
@@ -271,7 +272,7 @@ function TaskEditor({ task, members, onDeleted }: { task: TaskRow; members: Memb
               <SelectTrigger><SelectValue placeholder="Unassigned" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="none">Unassigned</SelectItem>
-                {members.map((m) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
+                {withCurrentPerson(members, task.assigneeId, task.assigneeName).map((m) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>

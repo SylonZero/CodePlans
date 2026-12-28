@@ -1,10 +1,12 @@
 import { and, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm'
 import { db } from './index'
-import { notifications } from './schema'
+import { notifications, products } from './schema'
+import { loadProductAccessContext, productVisibilitySql } from './product-access'
 
 /**
- * In-app notification storage. Kept free of imports from the rest of the data
- * layer so review-state, audit and rules can all write here without cycles.
+ * In-app notification storage. Imports nothing from the rest of the data layer
+ * but product-access, so review-state, audit and rules can all write here
+ * without cycles.
  * Rules for who gets told live in notification-rules.ts.
  */
 
@@ -61,10 +63,22 @@ function activeFor(userId: string, now = new Date()) {
   return and(eq(notifications.userId, userId), isNull(notifications.doneAt), or(isNull(notifications.snoozedUntil), lte(notifications.snoozedUntil, now)))
 }
 
+/**
+ * Notifications keep the title and text they were made with, so ones about a
+ * product the person can no longer see stay out of every list and count. They
+ * come back if access does.
+ */
+async function aboutVisibleProducts(userId: string) {
+  const ctx = await loadProductAccessContext(userId)
+  const visible = db.select({ id: products.id }).from(products).where(productVisibilitySql(userId, ctx, { includeArchived: true }))
+  return or(isNull(notifications.productId), inArray(notifications.productId, visible))
+}
+
 export async function listNotifications(userId: string, opts: { limit?: number; productId?: string; includeDone?: boolean; since?: Date } = {}) {
   return db.select().from(notifications)
     .where(and(
       opts.includeDone ? eq(notifications.userId, userId) : activeFor(userId),
+      await aboutVisibleProducts(userId),
       opts.productId ? eq(notifications.productId, opts.productId) : undefined,
       opts.since ? gt(notifications.createdAt, opts.since) : undefined,
     ))
@@ -74,7 +88,7 @@ export async function listNotifications(userId: string, opts: { limit?: number; 
 
 export async function countUnread(userId: string) {
   const [row] = await db.select({ n: sql<number>`CAST(count(*) AS INTEGER)` }).from(notifications)
-    .where(and(activeFor(userId), isNull(notifications.readAt)))
+    .where(and(activeFor(userId), await aboutVisibleProducts(userId), isNull(notifications.readAt)))
   return Number(row?.n ?? 0)
 }
 
@@ -109,5 +123,5 @@ export async function completeForSubject(userId: string, subjectType: string, su
 }
 
 export async function recentNotificationsSince(userId: string, since: Date) {
-  return db.select().from(notifications).where(and(eq(notifications.userId, userId), gt(notifications.createdAt, since))).orderBy(desc(notifications.createdAt))
+  return db.select().from(notifications).where(and(eq(notifications.userId, userId), await aboutVisibleProducts(userId), gt(notifications.createdAt, since))).orderBy(desc(notifications.createdAt))
 }

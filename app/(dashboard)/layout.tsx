@@ -1,11 +1,11 @@
 import { redirect } from 'next/navigation'
 import { authAdapter } from '@/lib/auth'
 import { db } from '@/lib/db'
-import { users, organizations, products } from '@/lib/db/schema'
-import { eq, or } from 'drizzle-orm'
+import { users, organizations } from '@/lib/db/schema'
+import { eq } from 'drizzle-orm'
 import { AppShell } from '@/components/app-shell'
 import { Toaster } from '@/components/ui/sonner'
-import { getProductScope } from '@/lib/product-scope'
+import { getProductScope, getScopeOptions } from '@/lib/product-scope'
 import { getEnterpriseHooks } from '@/lib/ee/registry'
 import { canCreateProductIn } from '@/lib/db/authz'
 import { countUnread } from '@/lib/db/notifications'
@@ -38,22 +38,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
         orgName = org?.name ?? null
       }
 
-      const productFilter = profile.organizationId
-        ? or(eq(products.creatorId, authUser.id), eq(products.organizationId, profile.organizationId))
-        : eq(products.creatorId, authUser.id)
-
-      const rows = await db
-        .select({ id: products.id, name: products.name, slug: products.slug })
-        .from(products)
-        .where(productFilter)
-
-      productList = rows
+      productList = await getScopeOptions()
     }
   }
 
   const unreadNotifications = authUser ? await countUnread(authUser.id) : 0
-  const scopeId = await getProductScope()
-  const selectedProductId = productList.some((p) => p.id === scopeId) ? scopeId : null
+  const selectedProductId = await getProductScope()
 
   return (
     <AppShell

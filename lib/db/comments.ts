@@ -1,10 +1,11 @@
-import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm'
+import { and, asc, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from './index'
 import {
-  assets, codePlans, commentMentions, comments, organizationMembers, products, releases, specs, users, workItems,
+  assets, codePlans, commentMentions, comments, products, releases, specs, users, workItems,
 } from './schema'
 import { ForbiddenError, NOT_ACCESSIBLE_MESSAGE, getProductRole, isOrgAdmin } from './authz'
+import { productViewerIds } from './product-access'
 import { logAudit } from './audit'
 import type { ArtifactActor } from './attribution'
 import type { CommentAnchor, CommentKind, CommentSubjectType, SyncEntityType } from './schema.sqlite'
@@ -78,18 +79,21 @@ const AUDIT_ENTITY: Record<CommentSubjectType, SyncEntityType> = {
   spec: 'spec', code_plan: 'code_plan', work_item: 'work_item', release: 'release', asset: 'asset',
 }
 
-/** People who can see the product: the pool mentions and reviewers are drawn from. */
-export async function getProductAudience(productId: string): Promise<{ id: string; name: string; email: string }[]> {
-  const product = await db.query.products.findFirst({ where: eq(products.id, productId) })
-  if (!product) return []
-  if (!product.organizationId) {
-    const creator = await db.query.users.findFirst({ where: eq(users.id, product.creatorId) })
-    return creator ? [{ id: creator.id, name: creator.name, email: creator.email }] : []
-  }
-  return db.select({ id: users.id, name: users.name, email: users.email })
-    .from(organizationMembers).innerJoin(users, eq(organizationMembers.userId, users.id))
-    .where(and(eq(organizationMembers.organizationId, product.organizationId), isNotNull(organizationMembers.joinedAt)))
-    .orderBy(users.name)
+export type AudienceMember = { id: string; name: string; email: string }
+
+/** People who can see each product, by name: the pool for mentions, reviewers, owners and assignees. */
+export async function getProductAudiences(productIds: string[], opts: { includeArchived?: boolean } = {}): Promise<Map<string, AudienceMember[]>> {
+  const viewers = await productViewerIds(productIds, opts)
+  const ids = [...new Set([...viewers.values()].flatMap((v) => [...v]))]
+  const people = ids.length
+    ? await db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(inArray(users.id, ids)).orderBy(users.name)
+    : []
+  return new Map([...viewers].map(([productId, v]) => [productId, people.filter((u) => v.has(u.id))]))
+}
+
+/** People who can see one product. */
+export async function getProductAudience(productId: string, opts: { includeArchived?: boolean } = {}): Promise<AudienceMember[]> {
+  return (await getProductAudiences([productId], opts)).get(productId) ?? []
 }
 
 export async function addComment(input: z.input<typeof commentInput>, actor: ArtifactActor) {
