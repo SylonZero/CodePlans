@@ -48,7 +48,7 @@ export const NOTIFICATION_CATALOG: CatalogEntry[] = [
   { type: 'pr.merged', group: 'plans', label: 'PR merged', description: 'A pull request on a plan you own was merged (from a connected tool)', defaults: I },
   { type: 'plan.targets_asset', group: 'plans', label: 'Plan targets your asset', description: 'An asset you own was added to a plan', defaults: I },
   { type: 'release.shipped', group: 'releases', label: 'Release shipped', description: 'A release including your assets shipped', defaults: IES },
-  { type: 'capability.graduated', group: 'releases', label: 'Capability graduated', description: 'Shipped work was recorded against an asset you own', defaults: I },
+  { type: 'capability.graduated', group: 'releases', label: 'Core feature added or improved', description: 'Shipped work was recorded against an asset you own', defaults: I },
   { type: 'asset.design_note', group: 'releases', label: 'Design note', description: 'A design note was added to an asset you own', defaults: I },
   { type: 'responsibility.assigned', group: 'workspace', label: 'Responsibility', description: 'You were made engineering manager or architect on a product, or code owner of an asset', defaults: IE },
   { type: 'integration.error', group: 'workspace', label: 'Integration error', description: 'A connected tool failed to sync (sent to workspace admins)', defaults: IE, mandatory: true },

@@ -84,8 +84,8 @@ before anyone planned it.
 | `/codeplans-work` | Start and carry out tracked work: find or file the work item, plan it as ordered tasks, put it in a code plan, ask for a review where one is required, and keep task and PR status current while coding. |
 | `/codeplans-log` | At the end of a session, record the plan, tasks, branch and PR status, and the debt and follow-ups found. Updates an existing plan rather than duplicating it. See [Logging Work](logging-work.md). |
 | `/codeplans-spec` | Read, create, revise or supersede a spec and link it to assets, work items and plans. See [Native Specs](using-specs.md). |
-| `/codeplans-close-plan` | Complete a finished plan, record design notes on the changed assets (revising linked specs), and graduate delivered features into the asset record. |
-| `/codeplans-release` | Create a release, attach its plans, stamp asset versions and ship it. See [Releases & Versions](releases-and-versions.md). |
+| `/codeplans-close-plan` | Finish a plan with one confirmation: resolve what it delivered, update what each asset's record says it does, and add design notes (revising linked specs). |
+| `/codeplans-release` | Create a release, attach its plans, stamp asset versions, record what it changed and ship it. See [Releases & Versions](releases-and-versions.md). |
 | `/codeplans-my-work` | Show what's waiting on you, pick the next thing to do, and work through your reviews. |
 | `/codeplans-capture` | Import an existing docs folder as plans, work items and native specs. See [Capturing a Docs Corpus](capturing-docs.md). |
 
@@ -103,7 +103,7 @@ go-ahead.
 | Key | What the skills can do with it |
 |---|---|
 | Read/write | Everything |
-| Author | Everything except activating and completing plans, approving, activating and superseding specs, graduating features, creating products, archiving or moving assets, and changing releases. The agent does the rest and tells you what is left to do in the app |
+| Author | Everything except activating and completing plans, approving, activating and superseding specs, deciding changes to asset records (it can propose them), creating products, archiving or moving assets, and changing releases. The agent does the rest and tells you what is left to do in the app |
 | Review | `/codeplans-context` and the review sweep in `/codeplans-my-work`, except ratifying an approval given elsewhere |
 | Read-only | `/codeplans-context`, and reading with the others |
 

@@ -43,12 +43,13 @@ import {
   updateCodePlanAction,
   createTaskAction,
   deleteCodePlanAction,
+  type CloseOutInput,
 } from '../../actions'
 import type { CodePlanDetail } from '@/lib/db/queries'
 import type { TeamMember } from '@/lib/types'
 import { ActivationNotice, type ApprovalNeeds } from '@/components/activation-notice'
-import type { OpenLinkedWorkItem } from '@/lib/db/close-out'
-import { CloseOutWorkItems, defaultCloseOutSelection } from '@/components/close-out-work-items'
+import type { CloseOutRecord, OpenLinkedWorkItem } from '@/lib/db/close-out'
+import { closeOutToasts, EMPTY_CLOSE_OUT_RECORD, useCloseOut } from '@/components/use-close-out'
 import { unplannedWorkItems } from '@/lib/task-groups'
 
 const PLAN_TYPES = [
@@ -72,26 +73,27 @@ interface Props {
 
 export type PlanActivation = { allowed: boolean; warning: string | null; reasons: string[]; blockedByWorkflow: boolean; level: string; approvalNote?: string | null }
 
-export function PlanStatusButtons({ plan, activation = null, openWorkItems = [] }: {
+export function PlanStatusButtons({ plan, activation = null, openWorkItems = [], record = EMPTY_CLOSE_OUT_RECORD }: {
   plan: CodePlanDetail
   /** From checkActivation, for editors of a draft plan. Explained by PlanActivationNotice. */
   activation?: PlanActivation | null
   /** Linked work items still open; the complete dialog offers to resolve them. */
   openWorkItems?: OpenLinkedWorkItem[]
+  /** What the complete dialog asks about the asset record. */
+  record?: CloseOutRecord
 }) {
   const [isPending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
   const [confirmComplete, setConfirmComplete] = useState(false)
-  const [toResolve, setToResolve] = useState<string[]>([])
-  const complete = (resolveIds: string[]) => startTransition(async () => {
-    const res = await completePlanAction(plan.id, resolveIds)
-    if (res.resolved) toast.success(`Resolved ${res.resolved} work item${res.resolved === 1 ? '' : 's'}`)
+  const closeOut = useCloseOut(openWorkItems, record, 'plan')
+  const complete = (input?: CloseOutInput) => startTransition(async () => {
+    closeOutToasts(await completePlanAction(plan.id, input))
     setConfirmComplete(false)
   })
-  // Nothing to decide when no linked item is open: complete in one click, as before.
+  // Complete in one click when there is nothing to resolve, record or point out.
   const startComplete = () => {
-    if (openWorkItems.length === 0) return complete([])
-    setToResolve(defaultCloseOutSelection(openWorkItems))
+    if (!closeOut.needed) return complete()
+    closeOut.start()
     setConfirmComplete(true)
   }
   const activate = () => startTransition(async () => {
@@ -118,7 +120,7 @@ export function PlanStatusButtons({ plan, activation = null, openWorkItems = [] 
           disabled={isPending}
           onClick={startComplete}
         >
-          {isPending ? 'Completing…' : openWorkItems.length > 0 ? 'Mark Complete…' : 'Mark Complete'}
+          {isPending ? 'Completing…' : closeOut.needed ? 'Mark Complete…' : 'Mark Complete'}
         </Button>
       )}
       <Dialog open={confirmUnplanned} onOpenChange={setConfirmUnplanned}>
@@ -142,19 +144,20 @@ export function PlanStatusButtons({ plan, activation = null, openWorkItems = [] 
         </DialogContent>
       </Dialog>
       <Dialog open={confirmComplete} onOpenChange={setConfirmComplete}>
-        <DialogContent>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Complete this plan?</DialogTitle>
             <DialogDescription>
-              Completing a plan doesn&apos;t close its work items. Tick the ones this plan delivered; leave
-              follow-ups open.
+              {openWorkItems.length > 0
+                ? 'Completing a plan doesn’t close its work items. Tick the ones this plan delivered; leave follow-ups open.'
+                : 'Check what this plan leaves behind before you complete it.'}
             </DialogDescription>
           </DialogHeader>
-          <CloseOutWorkItems items={openWorkItems} selected={toResolve} onChange={setToResolve} scope="plan" />
+          {closeOut.fields}
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmComplete(false)}>Cancel</Button>
-            <Button onClick={() => complete(toResolve)} disabled={isPending}>
-              {isPending ? 'Completing…' : toResolve.length > 0 ? `Complete and resolve ${toResolve.length}` : 'Complete Plan'}
+            <Button onClick={() => complete(closeOut.input())} disabled={isPending || closeOut.incomplete}>
+              {isPending ? 'Completing…' : closeOut.toResolve.length > 0 ? `Complete and resolve ${closeOut.toResolve.length}` : 'Complete Plan'}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -103,7 +103,7 @@ See the [reviews guide](docs/guides/reviews-and-comments.md), [My Work guide](do
 | Analytics wired to real data (velocity, effort accuracy, debt by product) | ✅ Available |
 | Activity feed | ✅ Available |
 | GitHub, GitLab, Jira, Asana & Linear integrations (pull-only mirror into work items) | ✅ Available |
-| MCP server — 90 tools incl. text search, native specs with version history, reviews & comments, responsibilities, product/asset/dependency management, model refactoring (move_asset), releases, design notes & the asset record | ✅ Available |
+| MCP server — 93 tools incl. text search, native specs with version history, reviews & comments, responsibilities, product/asset/dependency management, model refactoring (move_asset), releases, design notes & the asset record | ✅ Available |
 | Milestone-linked plans with mirrored tasks (mixed mode) | ✅ Available |
 | PR auto-linking (plan-asset PR status refreshed on sync) | ✅ Available |
 | Releases — delivery grouping with per-asset version stamps & derived release notes | ✅ Available |
@@ -384,7 +384,7 @@ Please keep PRs focused. Bug fixes, test coverage improvements, and documentatio
 
 ## Design Specs
 
-Specs are native, product-owned documents stored as GFM Markdown. Create or link one from an asset's **Specs** tab or the plan/work-item panels, edit with version checks, and supersede a document when the approach changes. Graduation pins the linked spec version to that delivery; Asset Record shows current intent and delivery coverage separately.
+Specs are native, product-owned documents stored as GFM Markdown. Create or link one from an asset's **Specs** tab or the plan/work-item panels, edit with version checks, and supersede a document when the approach changes. Recording a delivery pins the linked spec version to it; Asset Record shows current intent and delivery coverage separately.
 
 Existing git URLs remain readable citations. Apply `pnpm db:migrate`, then preview their import with `pnpm specs:migrate --product=<product-id> --dry-run`; review the report before using `--apply`. Both SQLite and PostgreSQL have additive Drizzle migrations. Imports preserve source URLs, deduplicate within each product, and never overwrite later native edits on reruns.
 

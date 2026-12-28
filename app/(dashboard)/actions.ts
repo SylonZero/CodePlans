@@ -9,6 +9,7 @@ import {
 import { getTasks, getWorkItem } from '@/lib/db/queries'
 import { taskOwner, type TaskOwner } from '@/lib/db/plan-tasks'
 import { redirect } from 'next/navigation'
+import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { authAdapter } from '@/lib/auth'
 import { getEnterpriseHooks } from '@/lib/ee/registry'
@@ -17,7 +18,9 @@ import { db } from '@/lib/db'
 import { users, organizationMembers, organizations, emailVerificationTokens, integrations, products } from '@/lib/db/schema'
 import { eq, and, gt } from 'drizzle-orm'
 import { triageWorkItem, IntakeError } from '@/lib/db/intake'
-import { completePlan, shipRelease } from '@/lib/db/close-out'
+import { completePlan, shipRelease, type CloseOutResult, type RecordCloseOut } from '@/lib/db/close-out'
+import { assetsOfProposals, decideRecordProposals, recordDecidedChanges, type RecordDecision } from '@/lib/db/record-proposals'
+import { recordChangeInput, recordTextFields, type RecordChange } from '@/lib/record-changes'
 import { ReviewGateError } from '@/lib/db/workflow'
 import type { DeclineReason, TriageState } from '@/lib/db/schema.sqlite'
 import {
@@ -65,7 +68,6 @@ import {
   removeReleaseAsset,
   createDesignNote,
   deleteDesignNote,
-  graduateWorkItem,
   updateCapability,
   removeCapability,
 } from '@/lib/db/mutations'
@@ -373,18 +375,36 @@ export async function activatePlanAction(id: string) {
   return {}
 }
 
-/** `resolveWorkItemIds`: the linked open work items ticked in the complete dialog. */
-export async function completePlanAction(id: string, resolveWorkItemIds: string[] = []) {
+/** What the complete and ship dialogs submit: the open items ticked as delivered, and what the work changed in the record. */
+export type CloseOutInput = { resolveWorkItemIds?: string[]; recordChanges?: RecordChange[] }
+
+const closeOutOptions = ({ resolveWorkItemIds = [], recordChanges = [] }: CloseOutInput) => ({
+  resolveLinkedWorkItems: resolveWorkItemIds.length ? resolveWorkItemIds : undefined,
+  recordChanges: recordChangeInput.array().max(100).parse(recordChanges),
+  acceptRecordChanges: true,
+})
+
+function closeOutSummary(result: (CloseOutResult & RecordCloseOut) | null) {
+  const changes = result?.recordChanges ?? []
+  if (changes.some((c) => c.outcome === 'accepted')) revalidatePath('/assets/[id]', 'page')
+  if (result?.resolvedWorkItems.length) revalidatePath('/work-items')
+  return {
+    resolved: result?.resolvedWorkItems.length ?? 0,
+    recorded: changes.filter((c) => c.outcome === 'accepted').length,
+    recordErrors: changes.flatMap((c) => (c.error ? [c.error] : [])),
+  }
+}
+
+export async function completePlanAction(id: string, input: CloseOutInput = {}) {
   await requireWriter({ codePlanId: id })
-  const result = await completePlan(id, { resolveLinkedWorkItems: resolveWorkItemIds.length ? resolveWorkItemIds : undefined }, await currentEditor())
+  const result = await completePlan(id, closeOutOptions(input), await currentEditor())
   if (result) {
     // Write-back: comment on mirrored tracker issues linked to this plan.
     const { notifyPlanCompleted } = await import('@/lib/integrations/writeback')
     await notifyPlanCompleted(id)
   }
   revalidatePath(`/plans/${id}`)
-  if (result?.resolvedWorkItems.length) revalidatePath('/work-items')
-  return { resolved: result?.resolvedWorkItems.length ?? 0 }
+  return closeOutSummary(result)
 }
 
 export async function deleteCodePlanAction(id: string) {
@@ -1075,20 +1095,18 @@ export async function updateReleaseAction(id: string, formData: FormData) {
 export async function setReleaseStatusAction(
   id: string,
   status: 'planned' | 'in_progress' | 'shipped' | 'abandoned',
-  resolveWorkItemIds: string[] = [],
+  input: CloseOutInput = {},
 ) {
   await requireWriter({ releaseId: id })
-  let resolved = 0
+  let result: Awaited<ReturnType<typeof shipRelease>> = null
   if (status === 'shipped') {
-    const result = await shipRelease(id, { resolveLinkedWorkItems: resolveWorkItemIds.length ? resolveWorkItemIds : undefined }, await currentEditor())
-    resolved = result?.resolvedWorkItems.length ?? 0
+    result = await shipRelease(id, closeOutOptions(input), await currentEditor())
   } else {
     await updateRelease(id, { status }, await currentEditor())
   }
   revalidatePath(`/releases/${id}`)
   revalidatePath('/releases')
-  if (resolved) revalidatePath('/work-items')
-  return { resolved }
+  return closeOutSummary(result)
 }
 
 export async function deleteReleaseAction(id: string) {
@@ -1218,18 +1236,27 @@ export async function saveReleaseDescriptionAction(releaseId: string, descriptio
 // Asset record (capabilities)
 // ---------------------------------------------------------------------------
 
-export async function graduateWorkItemAction(
-  workItemId: string,
-  assetId: string,
-  opts: { sourceSpecId?: string; capabilityId?: string; summary?: string } = {},
-) {
-  const authUser = await requireWriter({ workItemId }, { assetId })
-  const item = await getWorkItem(workItemId, authUser.id)
-  if (!item || item.assetId !== assetId) throw new Error('Work item not found or not accessible on this asset')
-  const result = await graduateWorkItem(workItemId, opts.sourceSpecId, await currentEditor(), { capabilityId: opts.capabilityId, summary: opts.summary })
-  if ('error' in result) throw new Error(result.error)
+/** Record a change someone made on the asset's Record tab. */
+export async function recordChangeAction(assetId: string, change: RecordChange): Promise<{ error?: string }> {
+  await requireWriter({ assetId })
+  const [result] = await recordDecidedChanges({ assetId }, [recordChangeInput.parse(change)], await currentEditor())
   revalidatePath(`/assets/${assetId}`)
   revalidatePath('/work-items')
+  return result.error ? { error: result.error } : {}
+}
+
+/** Accept or reject a proposed change. `changed` means the core feature moved on and needs another look. */
+export async function decideRecordProposalAction(assetId: string, decision: RecordDecision): Promise<{ error?: string }> {
+  const [found] = await assetsOfProposals([decision.proposalId])
+  if (!found || found[1] !== assetId) return { error: 'Proposal not found' }
+  await requireWriter({ assetId })
+  const { title, description, area, summary, specId, specVersion } = decision.edits ?? {}
+  const edits = z.object(recordTextFields).parse({ title, description, area, summary, specId, specVersion })
+  const [result] = await decideRecordProposals([{ ...decision, edits }], await currentEditor())
+  revalidatePath(`/assets/${assetId}`)
+  revalidatePath('/my-work')
+  if (result.outcome === 'already_decided') return { error: 'Someone already decided this proposal.' }
+  return result.error ? { error: result.error } : {}
 }
 
 export async function updateCapabilityAction(id: string, assetId: string, formData: FormData) {

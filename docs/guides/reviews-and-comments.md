@@ -64,7 +64,7 @@ A review always keeps at least one reviewer; withdraw it instead. In a Guided
 or Gated product, reviewers made required by a responsibility can't be
 removed; change the responsibility or the workflow to change who reviews.
 
-When a feature is graduated into an asset record, the capability pins the
+When a delivered feature is recorded on its asset, the core feature pins the
 latest approved spec version if the current text has not been approved, so
 the record says which agreed intent the work delivered. You can also choose
 the version explicitly.

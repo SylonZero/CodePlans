@@ -24,7 +24,9 @@ ceremony belongs in your PM tool; CodePlans records what actually happened.
 4. **Ship it.** *Mark Shipped* confirms — listing any assets still missing a
    version stamp — then freezes the release read-only. Shipping is a human
    act: it never happens automatically, and shipped releases only reopen via
-   an explicit action.
+   an explicit action. The same dialog asks what each delivered feature changed
+   in its [asset's record](asset-history.md#history-and-record), if nobody has
+   said yet.
 
 ## What you get for free
 

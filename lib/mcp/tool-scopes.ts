@@ -114,6 +114,9 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
   record_design_note: 'write',
   get_asset_record: 'read',
   graduate_work_item: 'write',
+  propose_record_changes: 'write',
+  list_record_proposals: 'read',
+  decide_record_proposals: 'write',
 }
 
 /**
@@ -121,7 +124,7 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
  * and editing specs, assets, plans, tasks and work items, plus discussion and
  * the owner's own notification state. Default-deny: anything not listed here
  * (deciding or approving reviews, deleting, archiving, restoring, activating,
- * completing, superseding, graduating, moving, importing, product setup,
+ * completing, superseding, graduating, deciding record proposals, moving, importing, product setup,
  * responsibilities and every release tool) is refused, and so is any tool
  * registered tomorrow until someone adds it here on purpose.
  *
@@ -169,6 +172,7 @@ export const AUTHOR_TOOLS: ReadonlySet<string> = new Set([
   'unlink_work_item_from_plan',
   // Asset history and reviews
   'record_design_note',
+  'propose_record_changes',
   'request_review',
 ])
 

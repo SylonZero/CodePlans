@@ -196,10 +196,9 @@ export async function specDeliveries(specIds: string[], assetId?: string): Promi
   const [plans, started, pins] = await Promise.all([
     planIds.length ? db.select({ id: codePlans.id, status: codePlans.status }).from(codePlans).where(inArray(codePlans.id, planIds)) : [],
     planTaskRows(planIds, ['in_progress', 'done']),
-    db.select({ specId: assetCapabilityDeliveries.specId, version: assetCapabilityDeliveries.specVersion }).from(assetCapabilityDeliveries)
+    db.select({ specId: assetCapabilityDeliveries.specId, version: assetCapabilityDeliveries.specVersion, assetId: assetCapabilities.assetId }).from(assetCapabilityDeliveries)
       .innerJoin(assetCapabilities, eq(assetCapabilityDeliveries.capabilityId, assetCapabilities.id))
-      .where(and(inArray(assetCapabilityDeliveries.specId, specIds), isNotNull(assetCapabilityDeliveries.specVersion),
-        assetId ? eq(assetCapabilities.assetId, assetId) : undefined)),
+      .where(inArray(assetCapabilityDeliveries.specId, specIds)),
   ])
   const status = new Map(plans.map((p) => [p.id, p.status as string]))
   const hasStarted = new Set(started.map((t) => t.planId))
@@ -207,9 +206,11 @@ export async function specDeliveries(specIds: string[], assetId?: string): Promi
     const mine = links.filter((l) => l.specId === id).map((l) => l.targetId).filter((pid) => status.has(pid) && status.get(pid) !== 'cancelled')
     const count = (s: string) => mine.filter((pid) => status.get(pid) === s).length
     const counts = { draft: count('draft'), active: count('active'), completed: count('completed') }
-    const deliveryState: DeliveryState = counts.completed > 0 && counts.draft === 0 && counts.active === 0 ? 'delivered'
-      : counts.active > 0 || counts.completed > 0 || mine.some((pid) => hasStarted.has(pid)) ? 'in_flight' : 'not_started'
-    const pinned = pins.filter((p) => p.specId === id).map((p) => p.version!)
+    // A recorded delivery is delivered work too, even when no plan says it creates or revises the spec.
+    const delivered = counts.completed > 0 || pins.some((p) => p.specId === id)
+    const deliveryState: DeliveryState = delivered && counts.draft === 0 && counts.active === 0 ? 'delivered'
+      : counts.active > 0 || delivered || mine.some((pid) => hasStarted.has(pid)) ? 'in_flight' : 'not_started'
+    const pinned = pins.filter((p) => p.specId === id && p.version !== null && (!assetId || p.assetId === assetId)).map((p) => p.version!)
     out.set(id, { deliveryState, plans: counts, pinnedVersion: pinned.length ? Math.max(...pinned) : null })
   }
   return out

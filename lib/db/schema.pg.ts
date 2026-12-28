@@ -18,6 +18,7 @@ import {
 import { sql } from 'drizzle-orm'
 import type { CommentSubjectType, CommentKind, CommentAnchor, ReviewSubjectType, ReviewState, ReviewReason, ReviewDecision, ReviewVia, AgentDecisions, WorkflowLevel, NotificationChannelKind, NotificationChannelStatus, NotificationDeliveryStatus, NotificationMuteSubject } from './schema.sqlite'
 import type { CommentPattern, DesignNotePattern, ReviewLens } from '@/lib/review-metadata'
+import type { RecordChangeKind, RecordEvidence, RecordProposalStatus } from '@/lib/record-changes'
 
 // ---------------------------------------------------------------------------
 // Enums
@@ -365,7 +366,11 @@ export const assetCapabilities = pgTable('asset_capabilities', {
   sourceSpecId: uuid('source_spec_id').references(() => specs.id, { onDelete: 'set null' }),
   sourceSpecVersion: integer('source_spec_version'),
   originSummary: text('origin_summary').notNull().default(''),
+  // The last accepted check against the code, and the commit it read.
   verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  verifiedCommit: text('verified_commit'),
+  // Goes up when the text or status changes, so a proposal written against older text is noticed.
+  revision: integer('revision').notNull().default(1),
   removedAt: timestamp('removed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -402,6 +407,54 @@ export const assetCapabilityDeliveries = pgTable('asset_capability_deliveries', 
   index('asset_capability_deliveries_spec_idx').on(t.specId),
   // A work item backs at most one capability.
   uniqueIndex('asset_capability_deliveries_item_idx').on(t.workItemId).where(sql`${t.workItemId} IS NOT NULL`),
+])
+
+// A change to an asset's record, waiting for a person or already decided. Agents
+// file them; closing a plan in the app records its choices here as accepted.
+// createdBy is who proposed it.
+export const recordProposals = pgTable('record_proposals', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  assetId: uuid('asset_id').notNull().references(() => assets.id, { onDelete: 'cascade' }),
+  kind: text('kind').$type<RecordChangeKind>().notNull(),
+  // The capability it changes; for an accepted `add`, the one it created.
+  capabilityId: uuid('capability_id').references(() => assetCapabilities.id, { onDelete: 'set null' }),
+  // That capability's revision when this was written.
+  capabilityRevision: integer('capability_revision'),
+  // Proposed text; null leaves the current text alone.
+  title: text('title'),
+  description: text('description'),
+  area: text('area'),
+  summary: text('summary'),
+  codePlanId: uuid('code_plan_id').references(() => codePlans.id, { onDelete: 'set null' }),
+  specId: uuid('spec_id').references(() => specs.id, { onDelete: 'set null' }),
+  specVersion: integer('spec_version'),
+  evidence: jsonb('evidence').$type<RecordEvidence>().notNull().default({}),
+  status: text('status').$type<RecordProposalStatus>().notNull().default('pending'),
+  decidedById: uuid('decided_by_id').references(() => users.id, { onDelete: 'set null' }),
+  // 'agent' when an agent recorded the person's stated decision.
+  decidedByKind: text('decided_by_kind'),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  reason: text('reason'),
+  channel: text('channel'),
+  createdById: uuid('created_by_id').references(() => users.id, { onDelete: 'set null' }),
+  createdByKind: text('created_by_kind'),
+  updatedById: uuid('updated_by_id').references(() => users.id, { onDelete: 'set null' }),
+  updatedByKind: text('updated_by_kind'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('record_proposals_asset_status_idx').on(t.assetId, t.status),
+  index('record_proposals_capability_idx').on(t.capabilityId),
+])
+
+/** The work items a proposal is about. */
+export const recordProposalItems = pgTable('record_proposal_items', {
+  proposalId: uuid('proposal_id').notNull().references(() => recordProposals.id, { onDelete: 'cascade' }),
+  workItemId: uuid('work_item_id').notNull().references(() => workItems.id, { onDelete: 'cascade' }),
+  // The order they were given in: the first introduced a new capability.
+  position: integer('position').notNull().default(0),
+}, (t) => [
+  primaryKey({ columns: [t.proposalId, t.workItemId] }),
+  index('record_proposal_items_item_idx').on(t.workItemId),
 ])
 
 // Curated, backward-looking record: what a change meant for an asset's design.

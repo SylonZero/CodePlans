@@ -68,11 +68,31 @@ History is the diary. [Asset Record](../specs/asset-record-spec.md) shows
 what the asset does now, under **Core features**. Each lists the deliveries that
 built it: the work item that introduced it, then any that improved it.
 
-When a feature or enhancement is resolved, the Record tab offers to add it. Say
-whether it is a new core feature or improves one already there. An improvement
-adds a line to that feature and leaves its title and description alone.
+The record is kept up to date when work finishes. **Mark Complete** on a plan
+and **Mark Shipped** on a release ask what each delivered feature or enhancement
+changed:
+
+| Choice | What it does |
+|---|---|
+| Improves an existing core feature | Adds a line to that feature, and leaves its title and description alone unless you change them |
+| New core feature | Adds one to the asset |
+| No change to what the asset does | Records that you looked, and asks no more |
+| Decide later | Finishes the plan anyway. The item waits on the Record tab |
+
+Your choices are saved when you submit; there is no second approval.
+
+### Proposed changes
+
+An agent can propose changes but can't make them. They appear above Core
+features as **Proposed changes**, with the current text beside the proposed
+text, the work items behind them and the evidence. Accept one, edit it first, or
+reject it with a reason. Anyone who can edit the asset can decide, and its
+owners see waiting proposals in [My Work](my-work.md). If the core feature
+changed after a proposal was made, you see its current text before you accept.
+Decisions appear in History under **Record**.
+
+### Releases and specs
 
 A delivery's release follows its plan, so attaching the plan to a release later
 fills it in. A separate section compares current spec versions with versions
-confirmed by delivery. Agent-driven reconciliation against the
-code is a future extension.
+confirmed by delivery. A guided check of the record against the code is planned.

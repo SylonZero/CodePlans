@@ -5,7 +5,7 @@ import {
 } from './schema'
 import { isApprovedNow, lastApprovedVersion } from './review-state'
 import { getWorkflowLevel } from './workflow'
-import { recordedWorkItems } from './capability-deliveries'
+import { decidedWorkItems, pendingProposalFor } from './capability-deliveries'
 
 /**
  * Missing evidence, made actionable: checks that find records whose delivery
@@ -91,9 +91,11 @@ export async function getEvidenceGaps(productIds: string[]): Promise<EvidenceGap
   const cutoff = new Date(Date.now() - GRADUATION_GRACE_DAYS * 86_400_000)
   const resolved = await db.select({ item: workItems, assetName: assets.name }).from(workItems).innerJoin(assets, eq(workItems.assetId, assets.id))
     .where(and(inArray(workItems.productId, productIds), eq(workItems.status, 'resolved'), inArray(workItems.type, ['feature', 'enhancement']), lte(workItems.updatedAt, cutoff)))
-  const recorded = await recordedWorkItems(resolved.map((r) => r.item.id))
+  // One with a pending proposal is already waiting for a decision, so it isn't a second row.
+  const resolvedIds = resolved.map((r) => r.item.id)
+  const [decided, proposed] = await Promise.all([decidedWorkItems(resolvedIds), pendingProposalFor(resolvedIds)])
   const resolvedOwners = await ownersByAsset(resolved.map((r) => r.item.assetId!))
-  for (const r of resolved.filter((x) => !recorded.has(x.item.id))) {
+  for (const r of resolved.filter((x) => !decided.has(x.item.id) && !proposed.has(x.item.id))) {
     gaps.push({ key: `ungraduated_feature:${r.item.id}`, kind: 'ungraduated_feature', title: r.item.title,
       detail: `Resolved on ${r.assetName} but not in its record`, url: `/assets/${r.item.assetId}`, productId: r.item.productId,
       responsible: (resolvedOwners.get(r.item.assetId!) ?? []).map((userId) => ({ userId, reason: `code_owner:${r.assetName}` })) })

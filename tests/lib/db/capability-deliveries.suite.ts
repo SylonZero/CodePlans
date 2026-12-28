@@ -233,13 +233,13 @@ export function capabilityDeliveriesSuite(label: string) {
       expect((await specDeliveries([spec.id], s.otherAssetId)).get(spec.id)).toMatchObject({ deliveryState: 'delivered', pinnedVersion: null })
     })
 
-    it('reports a version for a spec no plan is linked to', async () => {
+    it('counts a recorded delivery as delivered when no plan is linked to the spec', async () => {
       const s = await seed()
       const spec = await s.spec('Export contract')
       const itemId = await s.item('Bulk export')
       await linkSpec(spec.id, 'work_item', itemId, undefined, s.userId)
       await s.record(itemId)
-      expect((await specDeliveries([spec.id])).get(spec.id)).toMatchObject({ deliveryState: 'not_started', pinnedVersion: 1 })
+      expect((await specDeliveries([spec.id])).get(spec.id)).toMatchObject({ deliveryState: 'delivered', pinnedVersion: 1 })
     })
 
     it('drops an improved item from the gaps and a caught-up capability from stale deliveries', async () => {

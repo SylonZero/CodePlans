@@ -34,7 +34,7 @@ async function main() {
     const first = await createSpec({ productId, title: 'Quota schema', body: '# Quota v1', specType: 'schema' }, userId)
     await linkSpec(first.id, 'work_item', workItemId, undefined, userId)
     const receipt = await graduateWorkItem(workItemId)
-    assert.ok(receipt.capability)
+    assert.ok('capability' in receipt)
     assert.equal(receipt.capability.sourceSpecVersion, 1)
     const note = await createDesignNote({ assetId, title: 'Refinement', body: 'Retrospective', revisesSpecId: first.id, revisedSpecBody: '# Quota v2', expectedSpecVersion: 1 })
     assert.ok(note.specEventId)

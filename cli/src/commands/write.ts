@@ -72,7 +72,11 @@ export const planActivate: Command = {
   },
 }
 
-type Completed = Created & { resolvedWorkItems?: unknown[]; openLinkedWorkItems?: { title: string }[] }
+type Completed = Created & {
+  resolvedWorkItems?: unknown[]
+  openLinkedWorkItems?: { title: string }[]
+  unrecordedWorkItems?: { title: string }[]
+}
 
 export const planComplete: Command = {
   name: 'plan complete',
@@ -86,9 +90,11 @@ export const planComplete: Command = {
     })
     const resolved = plan.resolvedWorkItems?.length ?? 0
     const open = plan.openLinkedWorkItems ?? []
+    const unrecorded = plan.unrecordedWorkItems ?? []
     done(ctx, plan, `Completed "${plan.title ?? id}"`
       + (resolved ? `, resolved ${resolved} linked work item${resolved === 1 ? '' : 's'}` : '')
-      + (open.length ? `. Still open: ${open.map((i) => i.title).join('; ')}` : ''))
+      + (open.length ? `. Still open: ${open.map((i) => i.title).join('; ')}` : '')
+      + (unrecorded.length ? `. Not in the asset record yet: ${unrecorded.map((i) => i.title).join('; ')}` : ''))
   },
 }
 

@@ -23,18 +23,26 @@ under **Settings → API Keys** and run
 4. **Review**: `get_release` shows the attached plans and the work items they
    deliver; the release notes derive from those. Show the user and point out
    assets without a version stamp, plans that aren't completed, and work
-   items that are still `open`, `planned` or `in_progress`.
-5. **Ship**: ASK before calling `ship_release`. It records the release in
-   each stamped asset's history, and a shipped release is read-only. Shipping
-   does not resolve work items on its own. Pass `resolveLinkedWorkItems`: the
-   ids of the items this release delivered, or `true` to resolve every linked
-   open item that is not mirrored from a tracker and not on a plan outside
-   the release. Leave real follow-ups open.
-6. **Close out**: read the result. `openLinkedWorkItems` is what is still
-   open and `skippedWorkItems` says why; `unfinishedPlans` lists attached
-   plans that are still draft or active. Run `complete_plan` on each plan the
-   release delivered (or `/codeplans-close-plan` for design notes and
-   graduation), so no plan stays active behind a shipped release.
+   items that are still `open`, `planned` or `in_progress`. Close delivered
+   plans with `/codeplans-close-plan` first: it records what each one changed.
+5. **Draft what is still missing from the record.** For each delivered
+   `feature` or `enhancement` that isn't in its asset's record
+   (`get_asset_record` lists them in `candidates`), draft an entry the way
+   `/codeplans-close-plan` does: `improve` an existing core feature where one
+   covers it, otherwise `add`, or `no_change`.
+6. **Ship**: show the versions, the items to resolve, the record changes and
+   what stays open, and ASK once. `ship_release` records the release in each
+   stamped asset's history, and a shipped release is read-only. Pass
+   `resolveLinkedWorkItems` (the ids of the items this release delivered;
+   shipping resolves nothing on its own), and `recordChanges` with
+   `acceptRecordChanges: true` only if the person said yes to those entries.
+   Without it they are filed for someone to decide on the asset's Record tab.
+7. **Close out**: read the result. `openLinkedWorkItems` is what is still
+   open and `skippedWorkItems` says why; `recordChanges` and
+   `unrecordedWorkItems` show what reached the record and what nobody has
+   decided on; `unfinishedPlans` lists attached plans that are still draft or
+   active. Close each one the release delivered, so no plan stays active
+   behind a shipped release.
 
 Every step that changes a release needs a read/write key. With an author-only
 key, read the release and its plans, and tell the user what to do in the app.

@@ -89,16 +89,18 @@ answers in the review queue and on an asset's Record tab:
 
 | Question | Answer comes from |
 |---|---|
-| Has the work been delivered? (`deliveryState`) | Code plans linked to the spec as `creates` or `revises`. It is `delivered` once at least one is completed and none is still draft or active |
+| Has the work been delivered? (`deliveryState`) | Code plans linked to the spec as `creates` or `revises`, and deliveries recorded against it. It is `delivered` once at least one plan is completed or a delivery is recorded, and no such plan is still draft or active |
 | Which version was delivered? | The highest spec version among the deliveries in asset records, whichever plan made them. The Record tab counts only that asset's |
 
 Work can be delivered with no version recorded: the Record tab then says
 "Delivered, version not recorded". Neither answer changes the spec's status.
 
-`graduate_work_item` captures the version of the work item's linked spec as a
-permanent delivery receipt. If multiple specs are linked, supply
-`sourceSpecId` explicitly (the UI prompts for a choice). Re-graduation returns
-the existing receipt. Graduation does not change spec status.
+Recording a delivered work item (when you complete its plan, ship its release,
+or accept a proposal on the Record tab) keeps the version of its linked spec as
+a permanent delivery receipt. If the item has several linked specs, you choose
+the one it delivered; agents pass `specId`. Recording a delivery doesn't change
+the spec's status. The complete and ship dialogs list the specs a plan creates
+or revises that aren't active yet, as a reminder.
 
 Asset Record keeps `activeSpecs` structurally separate from `capabilities`.
 The former includes draft and active intent, with `currentVersion` and
@@ -123,8 +125,9 @@ separate events carrying each other's IDs.
 4. `update_spec(id, body?, title?, status?, specType?, area?, expectedVersion?)`
    for edits (only a title or body change creates a version), or
    `supersede_spec(oldId, newBody, title?)` for a replacement approach.
-5. Resolve the work item, then `graduate_work_item(workItemId, sourceSpecId?)`
-   after checking what was delivered.
+5. When the work is delivered, `complete_plan(id, resolveLinkedWorkItems,
+   recordChanges)`, with `specId` on a change whose item has several specs.
+   See [Working with AI agents](ai-agents.md).
 
 Read tools use the caller's product visibility. Mutations require an MCP write
 key and enforce the same product boundary. Native forms and MCP no longer

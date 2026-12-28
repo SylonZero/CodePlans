@@ -66,11 +66,14 @@ import {
   detachPlanFromRelease,
   setReleaseAsset,
   createDesignNote,
-  graduateWorkItem,
   moveAsset,
 } from '@/lib/db/mutations'
 import { getAssetOptions, getAssetDetail } from '@/lib/db/queries'
-import { completePlan, shipRelease, type CloseOutResult } from '@/lib/db/close-out'
+import { completePlan, shipRelease, type CloseOutResult, type RecordCloseOut } from '@/lib/db/close-out'
+import {
+  assetsOfProposals, decideRecordProposals, listRecordProposals, proposeRecordChanges, type RecordChangeResult,
+} from '@/lib/db/record-proposals'
+import { RECORD_PROPOSAL_STATUSES, recordChangeInput, recordTextFields } from '@/lib/record-changes'
 import { search, SEARCH_TYPES } from '@/lib/db/search'
 import { taskOwner } from '@/lib/db/plan-tasks'
 import { unplannedWorkItems } from '@/lib/task-groups'
@@ -90,14 +93,36 @@ const resolveLinkedSchema = z.union([z.boolean(), z.array(z.string())]).optional
   'Resolve linked work items that are still open, planned or in progress. true resolves every one that is safe to: not mirrored from a tracker, and not also linked to another draft or active plan. An array of work item ids resolves exactly those (use it to leave follow-ups open, or to resolve an item another plan still links). Omit to resolve nothing.',
 )
 
+const recordChangesSchema = {
+  recordChanges: z.array(recordChangeInput).min(1).max(50).optional().describe(
+    'What the delivered work changed in the asset record. Per resolved feature or enhancement: improve an existing capability (preferred when one covers it), add a new one, or no_change. Read get_asset_record first.',
+  ),
+  acceptRecordChanges: z.boolean().optional().describe(
+    'true only when the person has seen these exact recordChanges and said yes; they are then written to the record. Otherwise leave it out: they are filed as proposals for a person to decide.',
+  ),
+  channel: z.string().max(40).optional().describe('How the person gave that yes: voice, chat, cli or ide.'),
+}
+
+const DECIDE_HINT = 'Waiting for a person on the asset\'s Record tab. Show them, and call decide_record_proposals only with what they say.'
+
+/** Why something an agent sent didn't change anything. */
+function recordHint(results: RecordChangeResult[]) {
+  return results.some((r) => r.outcome === 'filed' || r.outcome === 'already_pending') ? { proposalsHint: DECIDE_HINT } : {}
+}
+
 /** The close-out part of a complete_plan / ship_release result. */
-function closeOutResult(c: CloseOutResult) {
+function closeOutResult(c: CloseOutResult & RecordCloseOut) {
   return {
     resolvedWorkItems: c.resolvedWorkItems,
     ...(c.skippedWorkItems.length > 0 ? { skippedWorkItems: c.skippedWorkItems } : {}),
     openLinkedWorkItems: c.openLinkedWorkItems,
     ...(c.openLinkedWorkItems.length > 0
       ? { closeOutHint: 'These linked work items are still open. Resolve the ones this delivered (resolveLinkedWorkItems, or update_work_item_status) and leave real follow-ups open.' }
+      : {}),
+    ...(c.recordChanges ? { recordChanges: c.recordChanges, ...recordHint(c.recordChanges) } : {}),
+    unrecordedWorkItems: c.unrecordedWorkItems,
+    ...(c.unrecordedWorkItems.some((i) => !i.pendingProposalId)
+      ? { unrecordedHint: 'Nobody has said what these delivered items changed in the asset record. Draft it with propose_record_changes (improve, add or no_change), or ask the person.' }
       : {}),
   }
 }
@@ -1029,12 +1054,12 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'complete_plan',
-      'Mark a code plan completed. Also posts completion comments to mirrored tracker issues linked to it. Completing does NOT resolve linked work items by default: the result lists the ones still open in openLinkedWorkItems. Pass resolveLinkedWorkItems to resolve the items this plan delivered in the same call, so they stop counting as open.',
-      { id: z.string(), resolveLinkedWorkItems: resolveLinkedSchema },
-      async ({ id, resolveLinkedWorkItems }, extra) => {
+      'Mark a code plan completed. Also posts completion comments to mirrored tracker issues linked to it. Completing does NOT resolve linked work items by default: the result lists the ones still open in openLinkedWorkItems. Pass resolveLinkedWorkItems to resolve the items this plan delivered in the same call, so they stop counting as open. Pass recordChanges to say what the work changed in the asset record; the result lists resolved items with no record decision in unrecordedWorkItems.',
+      { id: z.string(), resolveLinkedWorkItems: resolveLinkedSchema, ...recordChangesSchema },
+      async ({ id, resolveLinkedWorkItems, ...record }, extra) => {
         await requireWriteTo(extra, { codePlanId: id })
         if (!(await getCodePlan(id, uid(extra)))) return json({ error: 'Plan not found or not accessible' })
-        const result = await completePlan(id, { resolveLinkedWorkItems: resolveLinkedWorkItems || undefined }, { id: uid(extra), kind: 'agent' })
+        const result = await completePlan(id, { resolveLinkedWorkItems: resolveLinkedWorkItems || undefined, ...record }, { id: uid(extra), kind: 'agent' })
         if (!result) return json({ error: 'Plan not found' })
         const { plan, ...closeOut } = result
         const { notifyPlanCompleted } = await import('@/lib/integrations/writeback')
@@ -1503,14 +1528,14 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'ship_release',
-      'Mark a release shipped, recording it in each stamped asset’s history. Warns about assets without a version stamp. Shipping does NOT resolve work items by default: the result lists the ones linked to the release’s plans that are still open in openLinkedWorkItems. Pass resolveLinkedWorkItems to resolve the items this release delivered in the same call, so they stop counting as open.',
-      { id: z.string(), resolveLinkedWorkItems: resolveLinkedSchema },
-      async ({ id, resolveLinkedWorkItems }, extra) => {
+      'Mark a release shipped, recording it in each stamped asset’s history. Warns about assets without a version stamp. Shipping does NOT resolve work items by default: the result lists the ones linked to the release’s plans that are still open in openLinkedWorkItems. Pass resolveLinkedWorkItems to resolve the items this release delivered in the same call, so they stop counting as open. Pass recordChanges to say what the work changed in the asset record; the result lists resolved items with no record decision in unrecordedWorkItems.',
+      { id: z.string(), resolveLinkedWorkItems: resolveLinkedSchema, ...recordChangesSchema },
+      async ({ id, resolveLinkedWorkItems, ...record }, extra) => {
         await requireWriteTo(extra, { releaseId: id })
         const release = await getRelease(id, uid(extra))
         if (!release) return json({ error: 'Release not found or not accessible' })
         const unversioned = release.assets.filter((a) => !a.version).map((a) => a.assetName)
-        const result = await shipRelease(id, { resolveLinkedWorkItems: resolveLinkedWorkItems || undefined }, { id: uid(extra), kind: 'agent' })
+        const result = await shipRelease(id, { resolveLinkedWorkItems: resolveLinkedWorkItems || undefined, ...record }, { id: uid(extra), kind: 'agent' })
         if (!result) return json({ error: 'Release not found' })
         const { release: shipped, ...closeOut } = result
         const unfinishedPlans = release.plans
@@ -1626,7 +1651,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'get_asset_record',
-      "An asset's living record of delivered reality: capabilities (what it does, shown in the app as Core features), known issues (open bugs/UX items), the debt register (open tech debt), and graduation candidates (resolved feature work not yet in the record). Read this to learn what an asset actually does today — capabilities contain delivered or verified work. Each capability has deliveries, oldest first: the one that introduced it and any that improved it, each with its work item, plan, spec version and the plan's current release (check releaseStatus: it may not have shipped yet). activeSpecs is a separate intent section with currentVersion, deliveryState (not_started, in_flight or delivered, from the plans that create or revise the spec) and deliveredThroughVersion (the newest version delivered on this asset; null means no version was recorded, even when deliveryState is delivered).",
+      "An asset's living record of delivered reality: capabilities (what it does, shown in the app as Core features), known issues (open bugs/UX items), the debt register (open tech debt), and candidates (resolved feature work nobody has recorded, proposed or ruled out). Read this to learn what an asset actually does today — capabilities contain delivered or verified work. Each capability has deliveries, oldest first: the one that introduced it and any that improved it, each with its work item, plan, spec version and the plan's current release (check releaseStatus: it may not have shipped yet). pendingProposalCount is how many proposed changes wait for a person (list_record_proposals). activeSpecs is a separate intent section with currentVersion, deliveryState (not_started, in_flight or delivered, from the plans that create or revise the spec) and deliveredThroughVersion (the newest version delivered on this asset; null means no version was recorded, even when deliveryState is delivered).",
       { assetId: z.string() },
       async ({ assetId }, extra) => {
         const record = await getAssetRecord(assetId, uid(extra))
@@ -1636,12 +1661,70 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'graduate_work_item',
-      "Graduate a resolved feature/enhancement work item into its asset's record as a new capability, with the delivery that introduced it (work item, delivering plan, spec version; the release follows the plan). Idempotent: an item already in the record returns the capability it belongs to. Pins a spec version: by default the latest approved version when the current text has not been approved, otherwise the current one; pass sourceSpecVersion to choose. When several specs are linked, sourceSpecId is required. Fails for unresolved items, bugs/debt, or items without a target asset.",
+      "Propose a resolved feature/enhancement work item as a new capability in its asset's record. Files a pending proposal; a person accepts it before the record changes. Prefer propose_record_changes, which can also improve a capability that already covers the work. Safe to repeat: an item already recorded or proposed is not filed again. sourceSpecId and sourceSpecVersion choose the spec version it delivered.",
       { workItemId: z.string(), sourceSpecId: z.string().optional(), sourceSpecVersion: z.number().int().positive().optional() },
       async ({ workItemId, sourceSpecId, sourceSpecVersion }, extra) => {
         await requireWriteTo(extra, { workItemId })
-        if (!await getWorkItem(workItemId, uid(extra))) return json({ error: 'Work item not found or not accessible' })
-        return json(await graduateWorkItem(workItemId, sourceSpecId, { id: uid(extra), kind: 'agent' }, { sourceSpecVersion }))
+        const item = await getWorkItem(workItemId, uid(extra))
+        if (!item) return json({ error: 'Work item not found or not accessible' })
+        if (item.status !== 'resolved') return json({ error: 'Resolve the work item first. The record holds delivered work only.' })
+        const [result] = await proposeRecordChanges(
+          { productId: item.productId }, [{ kind: 'add', workItemIds: [workItemId], specId: sourceSpecId, specVersion: sourceSpecVersion }], agent(extra),
+        )
+        return json({ ...result, ...recordHint([result]) })
+      },
+    )
+
+    tool(
+      'propose_record_changes',
+      "Propose changes to an asset's record (what it does today). Files pending proposals; nothing in the record changes until a person accepts. Read get_asset_record first and prefer improve over add. Kinds: add (new capability, from delivered workItemIds or, without any, from code: evidence.commit), improve (workItemIds made an existing capability better), update (its text is wrong), remove (the asset no longer does it), verify (read the code at evidence.commit and it is still true), no_change (workItemIds changed nothing about what the asset does). Results are per change: filed, already_pending, already_rejected (with the reason; send it again only with evidence from a newer commit), already_recorded, or error.",
+      {
+        assetId: z.string(),
+        codePlanId: z.string().optional().describe('The plan that delivered the work'),
+        changes: z.array(recordChangeInput).min(1).max(50),
+      },
+      async ({ assetId, codePlanId, changes }, extra) => {
+        await requireWriteTo(extra, { assetId }, ...(codePlanId ? [{ codePlanId }] : []))
+        const results = await proposeRecordChanges({ assetId }, changes, agent(extra), { codePlanId })
+        return json({ results, ...recordHint(results) })
+      },
+    )
+
+    tool(
+      'list_record_proposals',
+      "Proposed changes to asset records, newest first: the change, the capability's current text, the work items, evidence, who proposed it and what was decided. Filter by asset (one of assetId or productId is required) and status (default pending).",
+      { assetId: z.string().optional(), productId: z.string().optional(), status: z.enum([...RECORD_PROPOSAL_STATUSES, 'all']).default('pending') },
+      async ({ assetId, productId, status }, extra) => {
+        const userId = uid(extra)
+        let assetIds: string[]
+        if (assetId) {
+          if (!(await getAssetDetail(assetId, userId))) return json({ error: 'Asset not found or not accessible' })
+          assetIds = [assetId]
+        } else if (productId) {
+          await assertProductAccess(userId, productId)
+          assetIds = (await getAssetOptions(userId)).filter((a) => a.productId === productId).map((a) => a.id)
+        } else return json({ error: 'Pass assetId or productId' })
+        return json({ proposals: await listRecordProposals(assetIds, status === 'all' ? undefined : status) })
+      },
+    )
+
+    tool(
+      'decide_record_proposals',
+      "Record the person's decisions on proposed record changes. Only call this with decisions the person has explicitly stated about these proposals; never decide for them. accept writes the change to the record, with any edits they asked for; reject keeps the proposal with their reason so it isn't proposed again. If the capability changed after the proposal was filed, the result is `changed` with its current text: show it, ask again, then resend with its capabilityRevision. Results are per proposal and one failing doesn't undo the others. Stored and shown as recorded by an agent.",
+      {
+        decisions: z.array(z.object({
+          proposalId: z.string(), decision: z.enum(['accept', 'reject']),
+          edits: z.object(recordTextFields).optional().describe('Text the person changed while reviewing'),
+          reason: z.string().trim().max(2000).optional().describe('Why it was rejected'),
+          capabilityRevision: z.number().int().positive().optional().describe('The revision of the current text the person saw'),
+        })).min(1).max(50),
+        channel: z.string().max(40).optional().describe('How the decisions were given: voice, chat, cli or ide.'),
+      },
+      async ({ decisions, channel }, extra) => {
+        requireWrite(extra)
+        const known = new Map(await assetsOfProposals(decisions.map((d) => d.proposalId)))
+        await requireWriteTo(extra, ...[...new Set(known.values())].map((assetId) => ({ assetId })))
+        return json({ results: await decideRecordProposals(decisions, agent(extra), { channel }) })
       },
     )
   return names

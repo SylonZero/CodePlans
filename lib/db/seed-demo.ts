@@ -1069,6 +1069,18 @@ async function seed() {
     })
   }
 
+  // An agent has proposed a change to Search's record; its owner decides on the Record tab.
+  const { proposeRecordChanges } = await import('./record-proposals')
+  const typoCapability = await db.query.assetCapabilities.findFirst({ where: eq(assetCapabilities.originWorkItemId, typoSearchItemId) })
+  if (typoCapability) {
+    const [proposal] = await proposeRecordChanges({ assetId: typoCapability.assetId }, [{
+      kind: 'update', capabilityId: typoCapability.id,
+      description: 'Finds the right plan, task or asset when a query has up to two typos. Exact matches still rank first.',
+      evidence: { files: ['services/search/src/query.ts', 'services/search/src/scoring.ts'], commit: '4f1c2ab', note: 'The query builder allows an edit distance of two, and scoring ranks exact matches first.' },
+    }], { id: alexId, kind: 'agent' })
+    console.log(`  record proposal: ${proposal.outcome}`)
+  }
+
   // ── Reviews and discussion ─────────────────────────────────────────────────
   // Also through the services, so participants, states and audit rows match the app.
   console.log('\nCreating reviews and comments...')

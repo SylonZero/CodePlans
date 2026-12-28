@@ -40,7 +40,7 @@ this guide). Existing legacy records should be migrated with the
 | `code-notes.md` idea lists | Open, unlinked `enhancement` items |
 | `docs/draft-specs/*.md` | Open `feature` work items (pure demand; unlinked until a plan picks them up; tasks only when the spec already lists implementation steps) |
 | Partially implemented specs | One item per unshipped section, planned/in_progress, linked to its plan, with at least one task |
-| Fully implemented `docs/specs/` | Native specs linked to delivered plans/items and assets; graduate only confirmed deliveries |
+| Fully implemented `docs/specs/` | Native specs linked to delivered plans/items and assets; propose record changes only for confirmed deliveries |
 | `docs/adr/`, `docs/releases/` | Skipped |
 
 **Demand extraction — the item/plan tension:** work items capture *demand*,
