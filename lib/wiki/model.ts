@@ -1,3 +1,5 @@
+import type { WorkItemSeverity, WorkItemType } from '@/lib/types'
+
 export const wikiKinds = [
   'asset',
   'asset-notes',
@@ -68,6 +70,16 @@ export type WikiDocument = {
   associations: WikiAssociation[]
   related: string[]
   editUrl: string
+  /** The one asset a work item, core feature or note is about. Plans and specs use associations. */
+  assetId?: string | null
+  /** Work items only. */
+  work?: { type: WorkItemType; severity: WorkItemSeverity }
+  /** Plans only: the tasks the plan shows. */
+  tasks?: { done: number; total: number }
+  /** Plans only: the release the plan is in. */
+  release?: string
+  /** Specs only, from specDeliveries. */
+  delivery?: 'not_started' | 'in_flight' | 'delivered'
   supersedes?: string | null
   supersededBy?: string | null
 }
@@ -77,6 +89,7 @@ export type WikiAsset = {
   type: string
   layer: string
   explicitLayer: boolean
+  archived: boolean
   status: string
   health: string
   repositoryUrl?: string | null
@@ -141,6 +154,16 @@ export function plainText(value: string) {
     .replace(/[#*`>|~]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
+}
+/** The first paragraph of prose, as plain text: what a one-line summary of a markdown document should say. */
+export function firstParagraph(markdown: string, length: number) {
+  const block = markdown
+    .replace(/^(```|~~~)[\s\S]*?^\1.*$/gm, '')
+    .split(/\n\s*\n/)
+    .map((b) => b.replace(/^#{1,6}\s.*$/gm, '').trim())
+    .find((b) => b && !/^([-*+|>]|\d+[.)]|!\[|(---|===))/.test(b.replace(/^\*\*/, '')))
+  const text = plainText(block ?? markdown)
+  return text.length > length ? `${text.slice(0, length).trimEnd()}…` : text
 }
 /** Waiting on someone to check it: an open review, or a spec in review without one yet (a fresh import). */
 export function awaitsReview(doc: Pick<WikiDocument, 'kind' | 'status' | 'reviewState'>) {

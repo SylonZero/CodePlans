@@ -22,6 +22,8 @@ import {
 } from './schema'
 import { effectiveLayer } from '@/lib/types'
 import { openReviewStates } from './reviews'
+import { planProgress } from './plan-tasks'
+import { specDeliveries } from './review-state'
 import { deliveriesOf } from './capability-deliveries'
 import { deletedReceipt } from '@/lib/capability-receipt'
 import {
@@ -113,7 +115,11 @@ export const getWikiProduct = cache(
               .where(inArray(specEvents.assetId, aids))
           : [],
       ])
-    const deliveries = await deliveriesOf(caps.map((c) => c.id))
+    const [deliveries, progress, specStates] = await Promise.all([
+      deliveriesOf(caps.map((c) => c.id)),
+      planProgress(pids),
+      specDeliveries(sids),
+    ])
     const allRows = [
       ...assetRows,
       ...specRows,
@@ -240,6 +246,11 @@ export const getWikiProduct = cache(
         id: p.id,
         kind: 'plan',
         reviewState: openReview(p.id),
+        tasks: {
+          done: progress.get(p.id)?.completedTaskCount ?? 0,
+          total: progress.get(p.id)?.taskCount ?? 0,
+        },
+        release: releaseRows.find((r) => r.id === p.releaseId)?.name,
         title: p.title,
         body: p.description,
         status: p.status,
@@ -260,6 +271,8 @@ export const getWikiProduct = cache(
         key: `work-item:${i.id}`,
         id: i.id,
         kind: 'work-item',
+        assetId: i.assetId && aset.has(i.assetId) ? i.assetId : null,
+        work: { type: i.type, severity: i.severity },
         title: i.title,
         body: i.description,
         status: i.status,
@@ -279,6 +292,7 @@ export const getWikiProduct = cache(
         key: `spec:${s.id}`,
         id: s.id,
         kind: 'spec',
+        delivery: specStates.get(s.id)?.deliveryState,
         title: s.title,
         body: s.body,
         status: s.status,
@@ -318,6 +332,7 @@ export const getWikiProduct = cache(
         key: `note:${n.id}`,
         id: n.id,
         kind: 'note',
+        assetId: n.assetId,
         title: n.title,
         body: n.body,
         status: 'recorded',
@@ -336,6 +351,7 @@ export const getWikiProduct = cache(
         key: `capability:${c.id}`,
         id: c.id,
         kind: 'capability',
+        assetId: c.assetId,
         title: c.title,
         body: c.description,
         status: c.status,
@@ -505,6 +521,7 @@ export const getWikiProduct = cache(
             type: a.type,
             layer: effectiveLayer(a.type, a.layer),
             explicitLayer: !!a.layer,
+            archived: !!a.archivedAt,
             status: a.status,
             health: a.health,
             repositoryUrl: a.repositoryUrl,

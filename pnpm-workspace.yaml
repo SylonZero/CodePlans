@@ -44,6 +44,8 @@ overrides:
   '@typescript-eslint/typescript-estree': 8.71.1
   '@typescript-eslint/utils': 8.71.1
   '@typescript-eslint/visitor-keys': 8.71.1
+  # Under @xyflow/react: pinned to a release past the deploy's minimum release age
+  zustand: 5.1.0
 
 # esbuild (via tsx/vite dev tooling) needs its postinstall to fetch the platform binary
 onlyBuiltDependencies:

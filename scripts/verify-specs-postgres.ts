@@ -67,6 +67,11 @@ async function main() {
     assert.ok(wiki)
     assert.equal(wiki.documents.find((d) => d.id === first.id)?.createdBy, 'Spec test')
     assert.ok(wiki.documents.some((d) => d.kind === 'spec' && d.associations.some((a) => a.assetId === assetId)))
+    const wikiItem = wiki.documents.find((d) => d.id === workItemId)!
+    assert.equal(wikiItem.assetId, assetId)
+    assert.equal(wikiItem.work?.type, 'feature')
+    assert.ok(wiki.documents.filter((d) => d.kind === 'spec').every((d) => d.delivery))
+    assert.equal(wiki.documents.find((d) => d.kind === 'capability')?.assetId, assetId)
     assert.equal(await getWikiProduct('spec-verification', randomUUID()), null)
     await db.delete(products).where(eq(products.id, productId))
     assert.equal((await db.select().from(specs)).length, 0)
