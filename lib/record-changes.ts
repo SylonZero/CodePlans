@@ -24,6 +24,13 @@ export const recordEvidenceInput = z.object({
 })
 export type RecordEvidence = z.infer<typeof recordEvidenceInput>
 
+/** Whether two commit references name the same commit. One of them may be shortened. */
+export function sameCommit(a: string | null | undefined, b: string | null | undefined) {
+  if (!a || !b) return false
+  const [short, long] = [a.toLowerCase(), b.toLowerCase()].sort((x, y) => x.length - y.length)
+  return short === long || (short.length >= 7 && long.startsWith(short))
+}
+
 /** Text a reviewer can change before accepting. */
 export const recordTextFields = {
   title: z.string().trim().min(1).max(500).optional().describe('What the asset does, not the ticket title'),

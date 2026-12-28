@@ -7,7 +7,11 @@
 
 > **Update (2026-12):** the single receipt in §5.1 is now a list of deliveries
 > (`asset_capability_deliveries`), so later work can improve a capability. See
-> `docs/app-spec.md` for the current schema.
+> `docs/app-spec.md` for the current schema. Proposals and the check against the
+> code (Phase B) are built too: see `docs/guides/asset-history.md` and the
+> `codeplans-check-record` skill, which replaces the planned reconcile guide.
+> Tool names differ from §7: `propose_record_changes` and
+> `decide_record_proposals`.
 
 ---
 

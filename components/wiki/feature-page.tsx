@@ -158,6 +158,17 @@ export function FeaturePage({
               {doc.createdBy && ` by ${doc.createdBy}`}
             </p>
           )}
+          {doc?.verified && (
+            <p className="wiki-meta">
+              Checked against the code <WikiTime value={doc.verified.at} />
+              {doc.verified.commit && (
+                <>
+                  {' at '}
+                  <code>{doc.verified.commit.slice(0, 12)}</code>
+                </>
+              )}
+            </p>
+          )}
         </aside>
       </div>
     </div>

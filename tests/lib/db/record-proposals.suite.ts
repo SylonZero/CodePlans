@@ -168,6 +168,61 @@ export function recordProposalsSuite(label: string) {
       expect(await s.propose({ kind: 'add', title: ' rate  limits', evidence: { commit: 'c10' } })).toMatchObject({ outcome: 'already_recorded' })
     })
 
+    it('files nothing new when the same code is checked again', async () => {
+      const s = await seed()
+      const commit = '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b'
+      const cap = await s.capability('Search')
+      const update: RecordChange = { kind: 'update', capabilityId: cap.id, description: 'Ranks by relevance.', evidence: { commit } }
+      await s.accept((await s.propose(update)).proposalId!)
+      expect((await s.read()).capabilities[0]).toMatchObject({ verifiedCommit: commit, changedSinceCheck: undefined })
+      // The same check again, worded differently and with a short hash.
+      for (const again of [
+        { ...update, description: 'Results are ranked by relevance.', evidence: { commit: commit.slice(0, 7) } },
+        { kind: 'verify', capabilityId: cap.id, evidence: { commit: commit.slice(0, 12).toUpperCase() } },
+        { kind: 'remove', capabilityId: cap.id, summary: 'Gone', evidence: { commit } },
+      ] as RecordChange[]) expect(await s.propose(again)).toMatchObject({ outcome: 'already_recorded', capabilityId: cap.id })
+      expect((await s.read()).pendingProposalCount).toBe(0)
+      // A person's own request needs no commit, and newer code reopens the question.
+      const asked = await s.propose({ kind: 'update', capabilityId: cap.id, description: 'Shorter.', summary: 'Asked to shorten it' })
+      expect(asked).toMatchObject({ outcome: 'filed' })
+      await s.reject(asked.proposalId!, 'Fine as it is')
+      expect(await s.propose({ ...update, evidence: { commit: 'ffffffff' } })).toMatchObject({ outcome: 'filed' })
+    })
+
+    it('counts an improvement as a check only when its text was written from the code', async () => {
+      const s = await seed()
+      const cap = await s.capability('Export')
+      const first = await s.propose({ kind: 'improve', workItemIds: [await s.item('Parquet')], capabilityId: cap.id, evidence: { commit: 'aaaaaaa1' } })
+      await s.accept(first.proposalId!)
+      expect((await s.read()).capabilities[0].verifiedCommit ?? null).toBeNull()
+
+      const second = await s.propose({
+        kind: 'improve', workItemIds: [await s.item('Filters')], capabilityId: cap.id,
+        description: 'Exports to CSV and Parquet, filtered by date.', evidence: { commit: 'bbbbbbb2' },
+      })
+      await s.accept(second.proposalId!)
+      expect((await s.read()).capabilities[0]).toMatchObject({ verifiedCommit: 'bbbbbbb2', changedSinceCheck: undefined, description: 'Exports to CSV and Parquet, filtered by date.' })
+    })
+
+    it('can check the same code again once the text or the work behind it changed', async () => {
+      const s = await seed()
+      const cap = await s.capability('Search')
+      const verify: RecordChange = { kind: 'verify', capabilityId: cap.id, evidence: { commit: 'c9' } }
+      await s.accept((await s.propose(verify)).proposalId!)
+      await db.update(assetCapabilities).set({ verifiedAt: new Date(Date.now() - 60_000) }).where(eq(assetCapabilities.id, cap.id))
+      await updateCapability(cap.id, { description: 'Edited by hand' }, s.person)
+      expect((await s.read()).capabilities[0].changedSinceCheck).toBe(true)
+      expect(await s.propose(verify)).toMatchObject({ outcome: 'filed' })
+    })
+
+    it("treats a short hash as the commit it was rejected at", async () => {
+      const s = await seed()
+      const add = (commit: string): RecordChange => ({ kind: 'add', title: 'Debug page', evidence: { commit } })
+      await s.reject((await s.propose(add('abcdef1234567890'))).proposalId!, 'Not a feature')
+      expect(await s.propose(add('abcdef1'))).toMatchObject({ outcome: 'already_rejected', reason: 'Not a feature' })
+      expect(await s.propose(add('abcdef2'))).toMatchObject({ outcome: 'filed' })
+    })
+
     it('names a core feature that has no recorded creator', async () => {
       const s = await seed()
       const cap = await s.capability('Search')

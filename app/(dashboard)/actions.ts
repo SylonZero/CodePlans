@@ -19,7 +19,7 @@ import { users, organizationMembers, organizations, emailVerificationTokens, int
 import { eq, and, gt } from 'drizzle-orm'
 import { triageWorkItem, IntakeError } from '@/lib/db/intake'
 import { completePlan, shipRelease, type CloseOutResult, type RecordCloseOut } from '@/lib/db/close-out'
-import { assetsOfProposals, decideRecordProposals, recordDecidedChanges, type RecordDecision } from '@/lib/db/record-proposals'
+import { assetsOfProposals, decideRecordProposals, listRecordProposals, recordDecidedChanges, type RecordDecision } from '@/lib/db/record-proposals'
 import { recordChangeInput, recordTextFields, type RecordChange } from '@/lib/record-changes'
 import { ReviewGateError } from '@/lib/db/workflow'
 import type { DeclineReason, TriageState } from '@/lib/db/schema.sqlite'
@@ -1257,6 +1257,24 @@ export async function decideRecordProposalAction(assetId: string, decision: Reco
   revalidatePath('/my-work')
   if (result.outcome === 'already_decided') return { error: 'Someone already decided this proposal.' }
   return result.error ? { error: result.error } : {}
+}
+
+/** Confirm several "still true" checks at once, each against the text the person was shown. */
+export async function confirmStillTrueAction(
+  assetId: string,
+  checks: { proposalId: string; capabilityRevision?: number }[],
+): Promise<{ error?: string }> {
+  await requireWriter({ assetId })
+  const found = new Map((await listRecordProposals([assetId], 'pending')).map((p) => [p.id, p]))
+  const pending = checks.filter((c) => found.get(c.proposalId)?.kind === 'verify')
+  const results = await decideRecordProposals(
+    pending.map(({ proposalId, capabilityRevision }) => ({ proposalId, capabilityRevision, decision: 'accept' as const })),
+    await currentEditor(),
+  )
+  revalidatePath(`/assets/${assetId}`)
+  revalidatePath('/my-work')
+  const failed = checks.length - results.filter((r) => r.outcome === 'accepted').length
+  return failed ? { error: `${failed} of ${checks.length} couldn't be confirmed: they were decided or edited since. Check what is still listed.` } : {}
 }
 
 export async function updateCapabilityAction(id: string, assetId: string, formData: FormData) {

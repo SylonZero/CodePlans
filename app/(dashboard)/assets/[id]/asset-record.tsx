@@ -155,7 +155,8 @@ export function AssetRecordSection({
         <CardContent>
           {active.length === 0 ? (
             <p className="py-4 text-center text-sm text-muted-foreground">
-              Nothing recorded yet. Add resolved features and enhancements here to show what this asset does.
+              Nothing recorded yet. Add resolved features and enhancements here to show what this asset does,
+              or have a coding agent run <code>/codeplans-check-record</code> to propose a first draft from the code.
               The record holds delivered work, never plans.
             </p>
           ) : (
@@ -318,10 +319,11 @@ function CapabilityRow({
           )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          <span
-            className={cn('h-2 w-2 rounded-full', capability.verifiedAt ? 'bg-accent' : 'bg-muted-foreground/40')}
-            title={capability.verifiedAt ? `Checked against the code ${formatDateShort(capability.verifiedAt)}${capability.verifiedCommit ? ` at ${capability.verifiedCommit.slice(0, 12)}` : ''}` : 'Not checked against the code yet'}
-          />
+          {capability.verifiedAt && (
+            <span className="hidden text-xs text-muted-foreground sm:inline" title="When this was last checked against the code">
+              Checked {formatDateShort(capability.verifiedAt)}
+            </span>
+          )}
           {canEdit && (
             <>
               <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
@@ -347,6 +349,13 @@ function CapabilityRow({
         <div className="mt-2 rounded-md border border-border bg-muted/30 px-3 py-2 prose prose-sm dark:prose-invert max-w-none">
           <MarkdownContent>{capability.description}</MarkdownContent>
         </div>
+      )}
+      {expanded && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {capability.verifiedAt ? <>Checked against the code {formatDateShort(capability.verifiedAt)}</> : 'Not checked against the code yet.'}
+          {capability.verifiedAt && capability.verifiedCommit && <> at <code>{capability.verifiedCommit.slice(0, 12)}</code></>}
+          {capability.changedSinceCheck && ', and changed since'}
+        </p>
       )}
       {expanded && capability.deliveries.length > 0 && (
         <ol aria-label={`Deliveries of ${capability.title}`} className="mt-2 space-y-2 border-l border-border pl-3">

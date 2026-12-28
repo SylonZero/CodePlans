@@ -57,7 +57,9 @@ design decisions and recent changes.
 
 A feature's page shows **what is next** (active plans, then open work) and
 **how it got here**: each delivery by month, with the plan, release and spec
-version behind it. Open work belongs to a feature when it is on the same asset
+version behind it. When an agent has [checked it against the
+code](asset-history.md#checking-the-record-against-the-code) and a person
+agreed, the page shows the date and commit. Open work belongs to a feature when it is on the same asset
 and has the same area, or is linked to one of the feature's specs. Give a core
 feature an area to bring its work together.
 

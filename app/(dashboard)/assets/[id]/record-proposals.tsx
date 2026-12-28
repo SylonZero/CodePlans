@@ -14,11 +14,14 @@ import { MarkdownContent } from '@/components/markdown-content'
 import { formatDateShort } from '@/lib/utils'
 import { RECORD_CHANGE_LABELS } from '@/lib/record-changes'
 import type { RecordDecision, RecordProposal } from '@/lib/db/record-proposals'
-import { decideRecordProposalAction } from '../../actions'
+import { confirmStillTrueAction, decideRecordProposalAction } from '../../actions'
 
 /** Changes waiting for a person: accept, edit and accept, or reject with a reason. */
 export function ProposedChanges({ proposals, canEdit }: { proposals: RecordProposal[]; canEdit: boolean }) {
   if (proposals.length === 0) return null
+  // One check of an asset can confirm many core features. An edited one needs a look of its own.
+  const unchanged = proposals.filter((p) => p.kind === 'verify' && !p.capabilityChanged)
+  const stillTrue = unchanged.length > 1 ? unchanged : []
   return (
     <Card className="bg-card border-accent/40">
       <CardHeader className="pb-2">
@@ -29,10 +32,50 @@ export function ProposedChanges({ proposals, canEdit }: { proposals: RecordPropo
       </CardHeader>
       <CardContent>
         <ul className="divide-y divide-border">
-          {proposals.map((p) => <ProposalRow key={p.id} proposal={p} canEdit={canEdit} />)}
+          {proposals.filter((p) => !stillTrue.includes(p)).map((p) => <ProposalRow key={p.id} proposal={p} canEdit={canEdit} />)}
+          {stillTrue.length > 0 && <StillTrueRow proposals={stillTrue} canEdit={canEdit} />}
         </ul>
       </CardContent>
     </Card>
+  )
+}
+
+/** Core features an agent found unchanged in the code, confirmed together or one by one. */
+function StillTrueRow({ proposals, canEdit }: { proposals: RecordProposal[]; canEdit: boolean }) {
+  const router = useRouter()
+  const [error, setError] = useState('')
+  const [isPending, startTransition] = useTransition()
+  const confirm = () =>
+    startTransition(async () => {
+      setError('')
+      const res = await confirmStillTrueAction(proposals[0].assetId, proposals.map((p) => ({ proposalId: p.id, capabilityRevision: p.capability?.revision })))
+      if (res.error) setError(res.error)
+      router.refresh()
+    })
+  return (
+    <li className="space-y-2 py-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-sm">
+            <Badge variant="outline" className="mr-1.5 text-xs">{RECORD_CHANGE_LABELS.verify}</Badge>
+            <span className="font-medium">{proposals.length} core features match the code</span>
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">{proposals.map((p) => p.subject).join(', ')}</p>
+        </div>
+        {canEdit && (
+          <Button size="sm" disabled={isPending} onClick={confirm}>
+            <Check className="mr-1 h-3.5 w-3.5" />{isPending ? 'Saving…' : `Confirm all ${proposals.length}`}
+          </Button>
+        )}
+      </div>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <details>
+        <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">Show each one and its evidence</summary>
+        <ul className="mt-1 divide-y divide-border border-l border-border pl-3">
+          {proposals.map((p) => <ProposalRow key={p.id} proposal={p} canEdit={canEdit} />)}
+        </ul>
+      </details>
+    </li>
   )
 }
 

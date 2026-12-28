@@ -1,6 +1,6 @@
 import { getAssetSpecs } from './specs'
 import { decidedWorkItems, deliveriesOf, pendingProposalFor, type CapabilityDelivery } from './capability-deliveries'
-import { listRecordProposals } from './record-proposals'
+import { changedSinceCheck, listRecordProposals } from './record-proposals'
 import type { RecordChangeKind } from '@/lib/record-changes'
 import { specDeliveries, type DeliveryState } from './review-state'
 import type { DesignNotePattern } from '@/lib/review-metadata'
@@ -2343,6 +2343,8 @@ export type AssetCapability = {
   /** When a check against the code last confirmed it, and the commit read. */
   verifiedAt?: string
   verifiedCommit?: string
+  /** Edited, or improved by a delivery, after that check. Worth checking again. */
+  changedSinceCheck?: boolean
   /** Goes up when its text or status changes. Send it back when proposing a change. */
   revision: number
   removedAt?: string
@@ -2483,6 +2485,7 @@ export async function getAssetRecord(assetId: string, userId: string): Promise<A
         originReleaseId: introduced?.releaseId,
         verifiedAt: c.verifiedAt?.toISOString(),
         verifiedCommit: c.verifiedCommit ?? undefined,
+        changedSinceCheck: changedSinceCheck(c) || undefined,
         revision: c.revision,
         removedAt: c.removedAt?.toISOString(),
         createdAt: c.createdAt.toISOString(),

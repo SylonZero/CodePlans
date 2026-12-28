@@ -8,7 +8,7 @@
     {
       "name": "codeplans",
       "source": "./plugins/codeplans",
-      "description": "Connect Claude Code to CodePlans and work with its planning record: model a repo, load context before a change, log work, manage specs, close plans and ship releases."
+      "description": "Connect Claude Code to CodePlans and work with its planning record: model a repo, load context before a change, log work, manage specs, close plans, ship releases and check records against the code."
     }
   ]
 }
