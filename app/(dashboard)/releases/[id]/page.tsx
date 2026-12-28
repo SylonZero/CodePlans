@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn, formatDateShort } from '@/lib/utils'
 import { releaseStatusStyles, releaseStatusLabels } from '../releases-client'
-import { getOpenWorkItemsForRelease } from '@/lib/db/close-out'
+import { getCloseOutRecordForRelease, getOpenWorkItemsForRelease } from '@/lib/db/close-out'
 import { ReleaseActions, DeleteReleaseButton } from './release-actions'
 import { ReleaseNotesDraft } from './release-notes-draft'
 import { config } from '@/lib/config'
@@ -93,6 +93,7 @@ export default async function ReleaseDetailPage({ params }: { params: Promise<{ 
             status={release.status}
             unversionedAssets={unversioned}
             openWorkItems={editable ? await getOpenWorkItemsForRelease(release.id) : []}
+            record={editable ? await getCloseOutRecordForRelease(release.id) : undefined}
             unfinishedPlans={release.plans.filter((p) => p.status === 'draft' || p.status === 'active').map((p) => p.title)}
           />
           <DeleteReleaseButton

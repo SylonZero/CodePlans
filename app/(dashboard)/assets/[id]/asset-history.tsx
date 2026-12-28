@@ -27,6 +27,7 @@ import {
   Rocket,
   NotebookPen,
   Bot,
+  BookCheck,
   Plus,
   ChevronDown,
   ChevronUp,
@@ -35,10 +36,11 @@ import {
 } from 'lucide-react'
 import { cn, formatDateShort } from '@/lib/utils'
 import { addDesignNoteAction, deleteDesignNoteAction, draftDesignNoteAction } from '../../actions'
+import { recordDecisionLabel } from '@/lib/record-changes'
 import type { AssetHistoryEntry } from '@/lib/db/queries'
 import type { CodePlanType, PrStatus, WorkItemSeverity, WorkItemType } from '@/lib/types'
 
-type FilterKey = 'all' | 'releases' | 'plans' | 'work_items' | 'debt' | 'notes' | 'specs'
+type FilterKey = 'all' | 'releases' | 'plans' | 'work_items' | 'debt' | 'notes' | 'specs' | 'record'
 
 const filterLabels: Record<FilterKey, string> = {
   all: 'All',
@@ -48,6 +50,7 @@ const filterLabels: Record<FilterKey, string> = {
   debt: 'Tech Debt',
   notes: 'Design Notes',
   specs: 'Specs',
+  record: 'Record',
 }
 
 const filterKinds: Record<Exclude<FilterKey, 'all'>, AssetHistoryEntry['kind'][]> = {
@@ -57,6 +60,7 @@ const filterKinds: Record<Exclude<FilterKey, 'all'>, AssetHistoryEntry['kind'][]
   debt: ['debt_opened', 'debt_resolved'],
   notes: ['design_note'],
   specs: ['spec_linked', 'spec_updated'],
+  record: ['record_decision'],
 }
 
 const kindMeta: Record<AssetHistoryEntry['kind'], { icon: typeof ClipboardCheck; iconClass: string; label: string }> = {
@@ -68,6 +72,7 @@ const kindMeta: Record<AssetHistoryEntry['kind'], { icon: typeof ClipboardCheck;
   spec_linked: { icon: NotebookPen, iconClass: 'text-chart-4', label: 'Spec linked' },
   spec_updated: { icon: NotebookPen, iconClass: 'text-chart-4', label: 'Spec revised' },
   design_note: { icon: NotebookPen, iconClass: 'text-chart-4', label: 'Design note' },
+  record_decision: { icon: BookCheck, iconClass: 'text-chart-1', label: 'Record' },
 }
 
 const planTypeLabels: Record<CodePlanType, string> = {
@@ -269,6 +274,31 @@ function TimelineEntry({
       {entry.workItemId && <Link className="mr-3 text-xs underline" href={`/work-items?item=${entry.workItemId}`}>Via work item</Link>}
       {entry.noteId && <a className="text-xs underline" href={`#design_note:${entry.noteId}`}>Related design note</a>}
     </li>
+  }
+
+  if (entry.kind === 'record_decision') {
+    const target = entry.planId ? { href: `/plans/${entry.planId}`, label: 'Via plan' }
+      : entry.workItemId ? { href: `/work-items?item=${entry.workItemId}`, label: 'Via work item' } : null
+    return (
+      <li id={entry.id} className="relative flex gap-3 pb-5 last:pb-0">
+        {!isLast && <span aria-hidden className="absolute left-[9px] top-6 bottom-0 w-px bg-border" />}
+        <Icon className={cn('relative h-5 w-5 shrink-0 mt-0.5 bg-card', meta.iconClass)} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-3">
+            <p className="min-w-0 text-sm">
+              <span className="text-xs text-muted-foreground">{recordDecisionLabel(entry.recordChange!, entry.recordStatus!)} </span>
+              <span className="font-medium">{entry.title}</span>
+            </p>
+            <span className="text-xs text-muted-foreground shrink-0">{formatDateShort(entry.timestamp)}</span>
+          </div>
+          {entry.body && <p className="mt-0.5 text-xs text-muted-foreground">{entry.body}</p>}
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {entry.authorName && <>Decided by {entry.authorName}{entry.authorKind === 'agent' && ', recorded by an agent'} </>}
+            {target && <Link className="underline" href={target.href}>{target.label}</Link>}
+          </p>
+        </div>
+      </li>
+    )
   }
 
   if (entry.kind === 'design_note') {

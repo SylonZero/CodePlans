@@ -83,13 +83,13 @@ describe('the author scope', () => {
     'plan_work_item', 'create_task', 'reorder_tasks', 'update_task', 'update_task_status',
     'create_work_item', 'update_work_item', 'update_work_item_status', 'triage_work_item',
     'link_work_item_to_plan', 'unlink_work_item_from_plan',
-    'record_design_note', 'request_review',
+    'record_design_note', 'propose_record_changes', 'request_review',
   ]
   const refused = [
     'decide_review', 'approve_spec', 'withdraw_review', 'add_reviewers', 'remove_reviewer',
     'delete_code_plan', 'delete_task', 'delete_work_item', 'delete_release',
     'archive_product', 'archive_asset', 'restore_product', 'restore_asset',
-    'activate_plan', 'complete_plan', 'supersede_spec', 'graduate_work_item', 'move_asset',
+    'activate_plan', 'complete_plan', 'supersede_spec', 'graduate_work_item', 'decide_record_proposals', 'move_asset',
     'import_work_items', 'import_github_issues', 'create_product', 'update_product',
     'assign_responsibility', 'remove_responsibility',
     'create_release', 'update_release', 'ship_release', 'attach_plan_to_release', 'detach_plan_from_release', 'set_release_asset',

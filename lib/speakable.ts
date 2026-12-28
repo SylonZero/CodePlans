@@ -54,7 +54,7 @@ export function queueHeadline(r: QueueHeadlineInput): string {
 }
 
 export type InboxHeadlineInput = {
-  kind: 'review' | 'changes_requested' | 'notification' | 'triage' | 'evidence_gap' | 'overdue_task'
+  kind: 'review' | 'changes_requested' | 'notification' | 'triage' | 'evidence_gap' | 'overdue_task' | 'record_proposals'
   verb: string
   title: string
   detail?: string
@@ -85,6 +85,8 @@ export function inboxHeadline(i: InboxHeadlineInput): string {
       const asset = rest.length ? ` in ${rest[0]}` : ''
       return speakable(`${i.title} needs triage; it is an unowned ${severity ?? ''} work item${asset}`)
     }
+    case 'record_proposals':
+      return speakable(`${i.title} has ${i.detail ?? 'proposed changes to its record'}; decide on them`)
     case 'evidence_gap':
       return speakable(`${i.title}; ${verb}`)
     case 'overdue_task': {

@@ -28,7 +28,7 @@ import { CommentsPanel } from '@/components/comments-panel'
 import { getReviewSummary } from '@/lib/db/reviews'
 import { listComments, getProductAudience } from '@/lib/db/comments'
 import { checkActivation } from '@/lib/db/workflow'
-import { getOpenWorkItemsForPlan } from '@/lib/db/close-out'
+import { getCloseOutRecordForPlan, getOpenWorkItemsForPlan } from '@/lib/db/close-out'
 import { approvalNeeds } from '@/lib/review-needs'
 import { canWriteProduct } from '@/lib/db/authz'
 
@@ -156,7 +156,8 @@ export default async function PlanDetailPage({ params, searchParams }: {
             connections={orgIntegrations.map((c) => ({ id: c.id, name: c.name, provider: c.provider }))}
           />
           <PlanEditSheet plan={plan} members={teamMembers.map((m) => ({ id: m.userId, name: m.user.name }))} />
-          <PlanStatusButtons plan={plan} activation={activation} openWorkItems={plan.status === 'active' ? await getOpenWorkItemsForPlan(plan.id) : []} />
+          <PlanStatusButtons plan={plan} activation={activation} openWorkItems={plan.status === 'active' ? await getOpenWorkItemsForPlan(plan.id) : []}
+            record={plan.status === 'active' ? await getCloseOutRecordForPlan(plan.id) : undefined} />
           <DeletePlanButton
             planId={plan.id}
             planTitle={plan.title}

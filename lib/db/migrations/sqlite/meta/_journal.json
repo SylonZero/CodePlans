@@ -295,6 +295,13 @@
       "when": 1799200000000,
       "tag": "0041_capability_deliveries",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1799300000000,
+      "tag": "0042_record_proposals",
+      "breakpoints": true
     }
   ]
 }

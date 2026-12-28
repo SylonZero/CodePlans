@@ -25,8 +25,8 @@ import { Rocket, Play, Undo2, XCircle, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { setReleaseStatusAction, deleteReleaseAction } from '../../actions'
 import type { ReleaseStatus } from '@/lib/types'
-import type { OpenLinkedWorkItem } from '@/lib/db/close-out'
-import { CloseOutWorkItems, defaultCloseOutSelection } from '@/components/close-out-work-items'
+import type { CloseOutRecord, OpenLinkedWorkItem } from '@/lib/db/close-out'
+import { closeOutToasts, EMPTY_CLOSE_OUT_RECORD, useCloseOut } from '@/components/use-close-out'
 
 export function DeleteReleaseButton({
   releaseId,
@@ -83,6 +83,7 @@ export function ReleaseActions({
   status,
   unversionedAssets,
   openWorkItems = [],
+  record = EMPTY_CLOSE_OUT_RECORD,
   unfinishedPlans = [],
 }: {
   releaseId: string
@@ -90,22 +91,23 @@ export function ReleaseActions({
   unversionedAssets: string[]
   /** Work items linked to the release's plans that are still open. */
   openWorkItems?: OpenLinkedWorkItem[]
+  /** What the ship dialog asks about the asset record. */
+  record?: CloseOutRecord
   /** Titles of attached plans that are still draft or active. */
   unfinishedPlans?: string[]
 }) {
   const [confirmShip, setConfirmShip] = useState(false)
-  const [toResolve, setToResolve] = useState<string[]>([])
+  const closeOut = useCloseOut(openWorkItems, record, 'release')
   const [isPending, startTransition] = useTransition()
 
   const openShipDialog = () => {
-    setToResolve(defaultCloseOutSelection(openWorkItems))
+    closeOut.start()
     setConfirmShip(true)
   }
 
   const setStatus = (next: ReleaseStatus) =>
     startTransition(async () => {
-      const res = await setReleaseStatusAction(releaseId, next, next === 'shipped' ? toResolve : [])
-      if (res.resolved) toast.success(`Resolved ${res.resolved} work item${res.resolved === 1 ? '' : 's'}`)
+      closeOutToasts(await setReleaseStatusAction(releaseId, next, next === 'shipped' ? closeOut.input() : {}))
       setConfirmShip(false)
     })
 
@@ -137,7 +139,7 @@ export function ReleaseActions({
       )}
 
       <Dialog open={confirmShip} onOpenChange={setConfirmShip}>
-        <DialogContent>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Ship this release?</DialogTitle>
             <DialogDescription>
@@ -160,12 +162,12 @@ export function ReleaseActions({
               leaves {unfinishedPlans.length === 1 ? 'it' : 'them'} as {unfinishedPlans.length === 1 ? 'it is' : 'they are'}.
             </p>
           )}
-          <CloseOutWorkItems items={openWorkItems} selected={toResolve} onChange={setToResolve} scope="release" />
+          {closeOut.fields}
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmShip(false)}>
               Cancel
             </Button>
-            <Button onClick={() => setStatus('shipped')} disabled={isPending}>
+            <Button onClick={() => setStatus('shipped')} disabled={isPending || closeOut.incomplete}>
               <Rocket className="mr-1.5 h-3.5 w-3.5" />
               {isPending ? 'Shipping…' : 'Ship Release'}
             </Button>

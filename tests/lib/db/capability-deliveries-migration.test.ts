@@ -51,7 +51,8 @@ async function check(run: (sql: string) => Promise<Row[]>, now: string, upgrade:
   const capabilities = () => run('SELECT * FROM asset_capabilities ORDER BY id')
   const before = await capabilities()
   await upgrade()
-  expect(await capabilities()).toEqual(before)
+  // Later migrations add columns, with defaults that change nothing here.
+  expect(await capabilities()).toEqual(before.map((row) => ({ ...row, revision: 1, verified_commit: null })))
   const deliveries = await run('SELECT * FROM asset_capability_deliveries ORDER BY capability_id')
   expect(deliveries).toMatchObject([
     { capability_id: full, kind: 'introduced', summary: 'Bulk export', work_item_id: item, code_plan_id: plan, spec_id: spec, spec_version: 2,

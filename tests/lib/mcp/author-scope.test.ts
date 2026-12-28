@@ -149,6 +149,10 @@ describe('an author-scoped key on the full path', () => {
 
     // Asset history and reviews
     await run('record_design_note', { assetId: F.assetApi, title: 'Note', body: 'Why' })
+    const delivered = await run('create_work_item', { productId: F.productShared, assetId: F.assetApi, title: 'Author feature', type: 'feature' })
+    await run('update_work_item_status', { id: delivered.id, status: 'resolved' })
+    const proposed = await run('propose_record_changes', { assetId: F.assetApi, changes: [{ kind: 'add', workItemIds: [delivered.id] }] })
+    expect(proposed.results[0].outcome).toBe('filed')
     await run('request_review', { subjectType: 'spec', subjectId: spec.id, reviewerEmails: ['bob@test.local'] })
 
     // Discussion, on a spec bob asks alice to review.

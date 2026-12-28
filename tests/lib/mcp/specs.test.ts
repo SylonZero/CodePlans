@@ -38,7 +38,11 @@ describe('native spec MCP tools', () => {
     await call('link_spec', { specId: spec.id, targetType: 'work_item', targetId: 'mcp-item' })
     const note = unpack(await call('record_design_note', { assetId: F.assetApi, title: 'Change', revisesSpecId: spec.id, revisedSpecBody: 'second', expectedSpecVersion: 1 }))
     expect(note.specEventId).toBeTruthy()
-    expect(unpack(await call('graduate_work_item', { workItemId: 'mcp-item' })).capability).toMatchObject({ sourceSpecId: spec.id, sourceSpecVersion: 2 })
+    const proposed = unpack(await call('graduate_work_item', { workItemId: 'mcp-item' }))
+    expect(proposed).toMatchObject({ outcome: 'filed', kind: 'add' })
+    expect(unpack(await call('get_asset_record', { assetId: F.assetApi }))).toMatchObject({ capabilities: [], pendingProposalCount: 1 })
+    await call('decide_record_proposals', { decisions: [{ proposalId: proposed.proposalId, decision: 'accept' }] })
+    expect(unpack(await call('get_asset_record', { assetId: F.assetApi })).capabilities[0]).toMatchObject({ sourceSpecId: spec.id, sourceSpecVersion: 2 })
   })
 })
 

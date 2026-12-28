@@ -5,6 +5,8 @@ import { notFound } from 'next/navigation'
 import { authAdapter } from '@/lib/auth'
 import { countWorkItemBuckets } from '@/lib/work-item-buckets'
 import { getAssetDetail, getAssetHistory, getAssetRecord, getReleases, getWorkItems } from '@/lib/db/queries'
+import { getRecordCapture, listRecordProposals } from '@/lib/db/record-proposals'
+import { canWriteProduct } from '@/lib/db/authz'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -86,8 +88,13 @@ const prStatusStyles: Record<PrStatus, string> = {
   closed: 'bg-destructive/20 text-destructive',
 }
 
-export default async function AssetDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params
+const TABS = ['overview', 'work-items', 'debt', 'plans', 'dependencies', 'specs', 'history', 'record']
+
+export default async function AssetDetailPage({ params, searchParams }: {
+  params: Promise<{ id: string }>
+  searchParams: Promise<{ tab?: string }>
+}) {
+  const [{ id }, { tab }] = await Promise.all([params, searchParams])
   const user = await authAdapter.getUser()
   if (!user) return null
 
@@ -99,6 +106,11 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
     getAssetHistory(id, user.id),
     getReleases(user.id, { productId: asset.productId }),
     getAssetRecord(id, user.id),
+  ])
+  const [canEditRecord, proposals, capture] = await Promise.all([
+    canWriteProduct(user.id, asset.productId),
+    listRecordProposals(record ? [id] : [], 'pending'),
+    getRecordCapture((record?.candidates ?? []).map((c) => c.workItemId)),
   ])
   const currentVersion = (history ?? []).find((e) => e.kind === 'release_stamp' && e.version)?.version
   const openStatuses: WorkItemStatus[] = ['open', 'planned', 'in_progress']
@@ -240,7 +252,7 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
         </Card>
       </div>
 
-      <Tabs defaultValue="overview">
+      <Tabs defaultValue={tab && TABS.includes(tab) ? tab : 'overview'}>
         <TabsList className="bg-muted">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="work-items">Work Items ({items.length})</TabsTrigger>
@@ -251,6 +263,7 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
           <TabsTrigger value="history">History ({(history ?? []).length})</TabsTrigger>
           <TabsTrigger value="record">
             Record ({(record?.capabilities ?? []).filter((c) => c.status === 'active').length})
+            {proposals.length > 0 && <Badge variant="secondary" className="ml-1 bg-chart-2/20 px-1.5 text-xs text-chart-2" title={`${proposals.length} proposed`}>{proposals.length}</Badge>}
           </TabsTrigger>
         </TabsList>
 
@@ -423,7 +436,7 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
 
         <TabsContent value="record" className="mt-4">
           {record ? (
-            <AssetRecordSection assetId={asset.id} record={record} canEdit />
+            <AssetRecordSection assetId={asset.id} record={record} proposals={proposals} capture={capture} canEdit={canEditRecord} />
           ) : (
             <EmptyTab>Record unavailable.</EmptyTab>
           )}

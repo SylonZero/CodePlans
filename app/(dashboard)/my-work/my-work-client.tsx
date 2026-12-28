@@ -22,6 +22,7 @@ const VERB_STYLES: Record<InboxItem['kind'], string> = {
   notification: 'bg-accent/15 text-accent',
   triage: 'bg-chart-4/20 text-chart-4',
   evidence_gap: 'bg-warning/20 text-warning',
+  record_proposals: 'bg-chart-2/20 text-chart-2',
   overdue_task: 'bg-destructive/20 text-destructive',
 }
 

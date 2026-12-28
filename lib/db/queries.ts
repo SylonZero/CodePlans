@@ -1,5 +1,7 @@
 import { getAssetSpecs } from './specs'
-import { deliveriesOf, type CapabilityDelivery } from './capability-deliveries'
+import { decidedWorkItems, deliveriesOf, pendingProposalFor, type CapabilityDelivery } from './capability-deliveries'
+import { listRecordProposals } from './record-proposals'
+import type { RecordChangeKind } from '@/lib/record-changes'
 import { specDeliveries, type DeliveryState } from './review-state'
 import type { DesignNotePattern } from '@/lib/review-metadata'
 import { countsTowardProgress, itemTaskCounts, planTaskCounts, planTaskRows, planWorkItems, shownOnPlan, sortPlanTasks, unplannedWorkItemCount } from './plan-tasks'
@@ -25,8 +27,9 @@ import {
   releaseAssets,
   assetDesignLog,
   assetCapabilities,
+  recordProposals,
 } from './schema'
-import { asc, eq, and, sql, desc, or, inArray, gte, isNotNull, isNull } from 'drizzle-orm'
+import { asc, eq, and, sql, desc, or, inArray, gte, isNotNull, isNull, count } from 'drizzle-orm'
 import type {
   Product,
   Asset,
@@ -1258,7 +1261,7 @@ export async function getAssetDetail(id: string, userId: string): Promise<AssetD
 export type AssetHistoryEntry = {
   /** Synthetic, stable within a render: `${kind}:${entityId}`. */
   id: string
-  kind: 'plan_completed' | 'work_item_resolved' | 'debt_opened' | 'debt_resolved' | 'release_stamp' | 'design_note' | 'spec_linked' | 'spec_updated'
+  kind: 'plan_completed' | 'work_item_resolved' | 'debt_opened' | 'debt_resolved' | 'release_stamp' | 'design_note' | 'spec_linked' | 'spec_updated' | 'record_decision'
   timestamp: string
   title: string
   planId?: string
@@ -1287,6 +1290,9 @@ export type AssetHistoryEntry = {
   pattern?: DesignNotePattern
   authorKind?: 'user' | 'agent'
   authorName?: string
+  /** record_decision: what was decided about the record. authorName decided it; body is the reason, when there is one. */
+  recordChange?: RecordChangeKind
+  recordStatus?: 'accepted' | 'rejected'
   /** Anchor chip for design notes recorded against a plan. */
   planTitle?: string
 }
@@ -1454,6 +1460,15 @@ export async function getAssetHistory(assetId: string, userId: string): Promise<
       releaseId: r.releaseId ?? undefined,
       planId: r.codePlanId ?? undefined,
       planTitle: r.planTitle ?? undefined,
+    })
+  }
+
+  for (const p of await listRecordProposals([assetId])) {
+    if (p.status === 'pending' || !p.decidedAt) continue
+    entries.push({
+      id: `record_decision:${p.id}`, kind: 'record_decision', timestamp: p.decidedAt, title: p.subject,
+      recordChange: p.kind, recordStatus: p.status, body: p.reason, authorName: p.decidedBy, authorKind: p.decidedByKind,
+      planId: p.codePlan?.id, planTitle: p.codePlan?.title, workItemId: p.workItems[0]?.id,
     })
   }
 
@@ -1844,6 +1859,11 @@ function activityPresentation(entityType: string, event: string, payload: Record
     if (event === 'deleted') return { type: 'asset_added', title: 'deleted an asset' }
     if (event === 'capability_graduated') return { type: 'item_resolved', title: 'graduated a capability into an asset record' }
     if (event === 'capability_improved') return { type: 'item_resolved', title: 'added a delivery to a capability in an asset record' }
+    if (event === 'capability_updated') return { type: 'item_updated', title: 'updated a capability in an asset record' }
+    if (event === 'capability_verified') return { type: 'item_updated', title: 'checked a capability in an asset record' }
+    if (event === 'record_change_proposed') return { type: 'item_updated', title: 'proposed a change to an asset record' }
+    if (event === 'record_change_rejected') return { type: 'item_updated', title: 'rejected a proposed change to an asset record' }
+    if (event === 'record_no_change') return { type: 'item_updated', title: 'decided a work item changed nothing in an asset record' }
     if (event === 'capability_removed') return { type: 'item_updated', title: 'removed a capability from an asset record' }
     return null
   }
@@ -2320,7 +2340,11 @@ export type AssetCapability = {
   originWorkItemId?: string
   originCodePlanId?: string
   originReleaseId?: string
+  /** When a check against the code last confirmed it, and the commit read. */
   verifiedAt?: string
+  verifiedCommit?: string
+  /** Goes up when its text or status changes. Send it back when proposing a change. */
+  revision: number
   removedAt?: string
   createdAt: string
 }
@@ -2346,8 +2370,10 @@ export type AssetRecord = {
   knownIssues: ReleaseWorkItemRow[]
   /** Derived: the asset's open tech_debt items. */
   debt: ReleaseWorkItemRow[]
-  /** Resolved feature/enhancement items on this asset not yet graduated. */
+  /** Resolved feature/enhancement items on this asset with no record decision and no pending proposal. */
   candidates: GraduationCandidate[]
+  /** Changes to this record waiting for a person to decide. */
+  pendingProposalCount: number
   /** The latest pattern decision per patternId, from design notes that carry one. */
   patterns: AssetPatternDecision[]
 }
@@ -2418,7 +2444,12 @@ export async function getAssetRecord(assetId: string, userId: string): Promise<A
     deliveriesOf(capRows.map((c) => c.id)),
     specDeliveries(linkedSpecs.map((s) => s.id), assetId),
   ])
-  const recorded = new Set([...deliveries.values()].flat().map((d) => d.workItemId))
+  const delivered = itemRows.filter((r) => (r.type === 'feature' || r.type === 'enhancement') && r.status === 'resolved')
+  const [decided, proposed, [pending]] = await Promise.all([
+    decidedWorkItems(delivered.map((r) => r.id)),
+    pendingProposalFor(delivered.map((r) => r.id)),
+    db.select({ n: count() }).from(recordProposals).where(and(eq(recordProposals.assetId, assetId), eq(recordProposals.status, 'pending'))),
+  ])
   const openStatuses = ['open', 'planned', 'in_progress']
   const severityRank: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 }
 
@@ -2451,6 +2482,8 @@ export async function getAssetRecord(assetId: string, userId: string): Promise<A
         originCodePlanId: introduced?.codePlanId,
         originReleaseId: introduced?.releaseId,
         verifiedAt: c.verifiedAt?.toISOString(),
+        verifiedCommit: c.verifiedCommit ?? undefined,
+        revision: c.revision,
         removedAt: c.removedAt?.toISOString(),
         createdAt: c.createdAt.toISOString(),
       }
@@ -2463,8 +2496,9 @@ export async function getAssetRecord(assetId: string, userId: string): Promise<A
       .filter((r) => r.type === 'tech_debt' && openStatuses.includes(r.status))
       .sort((a, b) => severityRank[a.severity] - severityRank[b.severity])
       .map(toRow),
-    candidates: itemRows
-      .filter((r) => (r.type === 'feature' || r.type === 'enhancement') && r.status === 'resolved' && !recorded.has(r.id))
+    pendingProposalCount: Number(pending.n),
+    candidates: delivered
+      .filter((r) => !decided.has(r.id) && !proposed.has(r.id))
       .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
       .map((r) => ({ workItemId: r.id, title: r.title, area: r.area ?? undefined, type: r.type, resolvedAt: r.updatedAt.toISOString() })),
     patterns,

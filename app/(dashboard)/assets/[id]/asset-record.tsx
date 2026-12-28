@@ -1,6 +1,5 @@
 'use client'
 
-import { listSpecsAction } from '@/app/(dashboard)/specs/actions'
 import { useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -19,11 +18,15 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { MarkdownContent } from '@/components/markdown-content'
-import { BadgeCheck, GraduationCap, ChevronDown, ChevronUp, Pencil, Archive } from 'lucide-react'
+import { BadgeCheck, BookPlus, ChevronDown, ChevronUp, Pencil, Archive } from 'lucide-react'
 import { cn, formatDateShort } from '@/lib/utils'
 import { deletedReceipt } from '@/lib/capability-receipt'
-import { graduateWorkItemAction, updateCapabilityAction, removeCapabilityAction } from '../../actions'
-import type { AssetRecord, AssetCapability, GraduationCandidate } from '@/lib/db/queries'
+import { choiceProblem, defaultRecordChoice, RecordChoiceFields, toRecordChange } from '@/components/record-changes'
+import { recordChangeAction, updateCapabilityAction, removeCapabilityAction } from '../../actions'
+import type { AssetRecord, AssetCapability } from '@/lib/db/queries'
+import type { CaptureCapability, CaptureItem, RecordCapture, RecordProposal } from '@/lib/db/record-proposals'
+import type { RecordChange } from '@/lib/record-changes'
+import { ProposedChanges } from './record-proposals'
 import type { CapabilityDelivery } from '@/lib/db/capability-deliveries'
 import type { WorkItemSeverity } from '@/lib/types'
 
@@ -33,8 +36,6 @@ const severityStyles: Record<WorkItemSeverity, string> = {
   high: 'bg-warning/20 text-warning',
   critical: 'bg-destructive/20 text-destructive',
 }
-
-type SpecChoice = { id: string; title: string; version: number }
 
 /** One wording for a spec's delivery, from the same state the review queue uses. */
 function specDeliveryText(s: AssetRecord['activeSpecs'][number]) {
@@ -47,58 +48,46 @@ function specDeliveryText(s: AssetRecord['activeSpecs'][number]) {
 export function AssetRecordSection({
   assetId,
   record,
+  proposals,
+  capture,
   canEdit,
 }: {
   assetId: string
   record: AssetRecord
+  /** Pending ones. */
+  proposals: RecordProposal[]
+  /** What recording a candidate needs: its linked specs and the current core features. */
+  capture: RecordCapture
   canEdit: boolean
 }) {
   const [isPending, startTransition] = useTransition()
   const router = useRouter()
   const [error, setError] = useState('')
-  const [adding, setAdding] = useState<{ item: GraduationCandidate; specs: SpecChoice[] } | null>(null)
+  const [adding, setAdding] = useState<CaptureItem | null>(null)
 
   const active = record.capabilities.filter((c) => c.status === 'active')
   const removed = record.capabilities.filter((c) => c.status === 'removed')
 
-  const addToRecord = (item: GraduationCandidate, opts: { sourceSpecId?: string; capabilityId?: string; summary?: string } = {}) =>
+  const save = (change: RecordChange) =>
     startTransition(async () => {
       setError('')
-      try {
-        await graduateWorkItemAction(item.workItemId, assetId, opts)
-        setAdding(null)
-        router.refresh()
-      } catch (e) {
-        setError(e instanceof Error ? e.message : 'Could not add it to the record')
-      }
-    })
-
-  // Ask only when there is something to choose: a feature it may improve, or which spec it delivered.
-  const startAdding = (item: GraduationCandidate) =>
-    startTransition(async () => {
-      setError('')
-      try {
-        const specs = await listSpecsAction('', 'work_item', item.workItemId)
-        if (active.length > 0 || specs.length > 1) setAdding({ item, specs })
-        else addToRecord(item)
-      } catch (e) {
-        setError(e instanceof Error ? e.message : 'Could not load the specs linked to this item')
-      }
+      const res = await recordChangeAction(assetId, change)
+      if (res.error) return setError(res.error)
+      setAdding(null)
+      router.refresh()
     })
 
   return (
     <div className="space-y-4">
-      {error && !adding && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {adding && (
         <AddToRecordDialog
-          key={adding.item.workItemId}
-          item={adding.item}
-          specs={adding.specs}
-          features={active}
+          key={adding.id}
+          item={adding}
+          features={capture.capabilities[assetId] ?? []}
           error={error}
           isPending={isPending}
           onClose={() => { setAdding(null); setError('') }}
-          onAdd={(opts) => addToRecord(adding.item, opts)}
+          onSave={save}
         />
       )}
 
@@ -122,12 +111,14 @@ export function AssetRecordSection({
         </Card>
       )}
 
+      <ProposedChanges proposals={proposals} canEdit={canEdit} />
+
       {canEdit && record.candidates.length > 0 && (
         <Card className="bg-card border-accent/40">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium">
-              {record.candidates.length} resolved feature{record.candidates.length === 1 ? '' : 's'} can join
-              this asset&apos;s record
+              {record.candidates.length} delivered item{record.candidates.length === 1 ? ' isn’t' : 's aren’t'} in
+              this asset&apos;s record yet
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -143,9 +134,9 @@ export function AssetRecordSection({
                     </Link>
                     <p className="text-xs text-muted-foreground">resolved {formatDateShort(c.resolvedAt)}</p>
                   </div>
-                  <Button size="sm" variant="outline" disabled={isPending} onClick={() => startAdding(c)}>
-                    <GraduationCap className="mr-1.5 h-3.5 w-3.5" />
-                    Add to record
+                  <Button size="sm" variant="outline" disabled={isPending} onClick={() => setAdding(capture.items.find((i) => i.id === c.workItemId) ?? null)}>
+                    <BookPlus className="mr-1.5 h-3.5 w-3.5" />
+                    Record
                   </Button>
                 </li>
               ))}
@@ -329,7 +320,7 @@ function CapabilityRow({
         <div className="flex items-center gap-1.5 shrink-0">
           <span
             className={cn('h-2 w-2 rounded-full', capability.verifiedAt ? 'bg-accent' : 'bg-muted-foreground/40')}
-            title={capability.verifiedAt ? `verified ${formatDateShort(capability.verifiedAt)}` : 'not yet verified against code'}
+            title={capability.verifiedAt ? `Checked against the code ${formatDateShort(capability.verifiedAt)}${capability.verifiedCommit ? ` at ${capability.verifiedCommit.slice(0, 12)}` : ''}` : 'Not checked against the code yet'}
           />
           {canEdit && (
             <>
@@ -442,73 +433,42 @@ function DeliveryRow({ delivery: d }: { delivery: CapabilityDelivery }) {
 
 function AddToRecordDialog({
   item,
-  specs,
   features,
   error,
   isPending,
   onClose,
-  onAdd,
+  onSave,
 }: {
-  item: GraduationCandidate
-  specs: SpecChoice[]
-  features: AssetCapability[]
+  item: CaptureItem
+  features: CaptureCapability[]
   error: string
   isPending: boolean
   onClose: () => void
-  onAdd: (opts: { sourceSpecId?: string; capabilityId?: string; summary?: string }) => void
+  onSave: (change: RecordChange) => void
 }) {
-  const [capabilityId, setCapabilityId] = useState('')
-  const [summary, setSummary] = useState(item.title)
-  const [specId, setSpecId] = useState('')
-  const selectClass = 'h-9 w-full rounded-md border border-input bg-background px-2 text-sm'
-  // Features in the item's own area are the likeliest match.
-  const sameArea = (f: AssetCapability) => Number(!!item.area && f.area === item.area)
-  const choices = [...features].sort((a, b) => sameArea(b) - sameArea(a) || a.title.localeCompare(b.title))
+  const [choice, setChoice] = useState(() => defaultRecordChoice(item, features, 'add'))
+  const problem = choiceProblem(item, choice)
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Add to the record</DialogTitle>
+          <DialogTitle>What did it change?</DialogTitle>
           <DialogDescription>{item.title}</DialogDescription>
         </DialogHeader>
         <form
           className="space-y-3"
           onSubmit={(e) => {
             e.preventDefault()
-            onAdd({ sourceSpecId: specId || undefined, capabilityId: capabilityId || undefined, summary: capabilityId ? summary : undefined })
+            const change = toRecordChange(item, choice, features)
+            if (change && !problem) onSave(change)
           }}
         >
-          {features.length > 0 && (
-            <div className="space-y-1.5">
-              <Label htmlFor="record-feature">What did it change?</Label>
-              <select id="record-feature" className={selectClass} value={capabilityId} onChange={(e) => setCapabilityId(e.target.value)}>
-                <option value="">It is a new core feature</option>
-                <optgroup label="It improves">
-                  {choices.map((f) => <option key={f.id} value={f.id}>{f.title}</option>)}
-                </optgroup>
-              </select>
-            </div>
-          )}
-          {capabilityId && (
-            <div className="space-y-1.5">
-              <Label htmlFor="record-summary">What it added, in one line</Label>
-              <Input id="record-summary" value={summary} onChange={(e) => setSummary(e.target.value)} required />
-            </div>
-          )}
-          {specs.length > 1 && (
-            <div className="space-y-1.5">
-              <Label htmlFor="record-spec">Spec it delivered</Label>
-              <select id="record-spec" className={selectClass} value={specId} onChange={(e) => setSpecId(e.target.value)} required>
-                <option value="">Choose a spec</option>
-                {specs.map((s) => <option key={s.id} value={s.id}>{s.title} · v{s.version}</option>)}
-              </select>
-            </div>
-          )}
+          <RecordChoiceFields item={item} capabilities={features} choice={choice} onChange={setChoice} allowLater={false} />
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={isPending}>{isPending ? 'Adding…' : 'Add to record'}</Button>
+            <Button type="submit" disabled={isPending || !!problem}>{isPending ? 'Saving…' : 'Save to record'}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

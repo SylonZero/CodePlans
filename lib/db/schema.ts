@@ -47,6 +47,8 @@ export const {
   assetDesignLog,
   assetCapabilities,
   assetCapabilityDeliveries,
+  recordProposals,
+  recordProposalItems,
   workItems,
   workItemCodePlans,
   tasks,

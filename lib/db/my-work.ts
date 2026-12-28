@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, inArray, isNotNull, isNull, notInArray, sql } from 'drizzle-orm'
 import { db } from './index'
 import {
-  assetCapabilities, assetCapabilityDeliveries, assetDependencies, assets, codePlanAssets, codePlans, products, releaseAssets, releases, reviewParticipants, reviews,
+  assetCapabilities, assetCapabilityDeliveries, assetDependencies, assets, codePlanAssets, codePlans, products, recordProposals, releaseAssets, releases, reviewParticipants, reviews,
   specLinks, specRevisions, specs, syncLog, workItemCodePlans, workItems,
 } from './schema'
 import { productAccessWhere, getTasks, getOwnedAssets, type OwnedAsset } from './queries'
@@ -34,7 +34,7 @@ import type { Lens } from '@/lib/my-work-labels'
 
 export type InboxItem = {
   key: string
-  kind: 'review' | 'changes_requested' | 'notification' | 'triage' | 'evidence_gap' | 'overdue_task'
+  kind: 'review' | 'changes_requested' | 'notification' | 'triage' | 'evidence_gap' | 'overdue_task' | 'record_proposals'
   verb: string
   title: string
   detail?: string
@@ -219,6 +219,18 @@ export async function getMyWork(userId: string, opts: { productId?: string; sinc
     }
   }
 
+  // Proposed changes to the record of assets I own, one row per asset.
+  const proposals = ownedAssetIds.length ? await db.select({ assetId: assets.id, assetName: assets.name, productId: assets.productId, at: recordProposals.createdAt })
+    .from(recordProposals).innerJoin(assets, eq(recordProposals.assetId, assets.id))
+    .where(and(inArray(recordProposals.assetId, ownedAssetIds), inArray(assets.productId, productIds), eq(recordProposals.status, 'pending')))
+    .orderBy(desc(recordProposals.createdAt)) : []
+  for (const newest of new Map([...proposals].reverse().map((p) => [p.assetId, p])).values()) {
+    const n = proposals.filter((p) => p.assetId === newest.assetId).length
+    needsYou.push({ key: `record:${newest.assetId}`, kind: 'record_proposals', verb: 'Decide', title: newest.assetName,
+      detail: `${n} proposed change${n === 1 ? '' : 's'} to its record`, url: `/assets/${newest.assetId}?tab=record`,
+      reason: `code_owner:${newest.assetName}`, productName: productName.get(newest.productId), at: newest.at.toISOString(), lenses: ['code_owner'] })
+  }
+
   // Evidence gaps I'm responsible for.
   for (const { gap, reason } of await getEvidenceGapsFor(userId, productIds)) {
     needsYou.push({ key: `gap:${gap.key}`, kind: 'evidence_gap', verb: 'Add evidence', title: gap.title, detail: `${EVIDENCE_GAP_LABELS[gap.kind]} · ${gap.detail}`,
@@ -314,7 +326,7 @@ export async function getMyWork(userId: string, opts: { productId?: string; sinc
 }
 
 function sortInbox(items: InboxItem[]) {
-  const rank: Record<InboxItem['kind'], number> = { changes_requested: 0, review: 1, overdue_task: 2, notification: 3, triage: 4, evidence_gap: 5 }
+  const rank: Record<InboxItem['kind'], number> = { changes_requested: 0, review: 1, overdue_task: 2, notification: 3, record_proposals: 4, triage: 5, evidence_gap: 6 }
   return items.sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent) || rank[a.kind] - rank[b.kind]
     || (a.rank ?? Infinity) - (b.rank ?? Infinity) || (b.at ?? '').localeCompare(a.at ?? ''))
 }
