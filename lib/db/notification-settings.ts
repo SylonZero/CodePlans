@@ -3,6 +3,7 @@ import { db } from './index'
 import { assets, notificationChannels, notificationDeliveries, notificationMutes, notificationPreferences, notificationRules, organizations, products } from './schema'
 import type { NotificationChannelKind, NotificationChannelStatus, NotificationMuteSubject } from './schema.sqlite'
 import { ForbiddenError, NOT_ACCESSIBLE_MESSAGE, getProductRole, isOrgAdmin } from './authz'
+import { productViewerIds } from './product-access'
 import type { ArtifactActor } from './attribution'
 import { encryptToken, decryptToken } from '@/lib/integrations/secrets'
 import { NOTIFICATION_CATALOG, catalogEntry, type ChannelFlags } from '@/lib/notification-catalog'
@@ -323,19 +324,25 @@ export async function isMuted(userId: string, subjectType: NotificationMuteSubje
   return !!(await db.query.notificationMutes.findFirst({ where: and(eq(notificationMutes.userId, userId), eq(notificationMutes.subjectType, subjectType), eq(notificationMutes.subjectId, subjectId)) }))
 }
 
-/** A person's mutes with names, for settings. Mutes whose product or asset is gone are dropped. */
+/**
+ * A person's mutes with names, for settings. Mutes whose product or asset is
+ * gone are dropped. Ones on a product they can no longer see are left out but
+ * kept, so they still hold if access comes back.
+ */
 export async function listMutes(userId: string) {
   const rows = await db.select().from(notificationMutes).where(eq(notificationMutes.userId, userId))
   const productIds = rows.filter((r) => r.subjectType === 'product').map((r) => r.subjectId)
   const assetIds = rows.filter((r) => r.subjectType === 'asset').map((r) => r.subjectId)
   const productRows = productIds.length ? await db.select({ id: products.id, name: products.name, slug: products.slug }).from(products).where(inArray(products.id, productIds)) : []
-  const assetRows = assetIds.length ? await db.select({ id: assets.id, name: assets.name, productName: products.name }).from(assets)
+  const assetRows = assetIds.length ? await db.select({ id: assets.id, name: assets.name, productId: assets.productId, productName: products.name }).from(assets)
     .innerJoin(products, eq(assets.productId, products.id)).where(inArray(assets.id, assetIds)) : []
   const gone = rows.filter((r) => !(r.subjectType === 'product' ? productRows.some((p) => p.id === r.subjectId) : assetRows.some((a) => a.id === r.subjectId)))
   if (gone.length) await db.delete(notificationMutes).where(inArray(notificationMutes.id, gone.map((g) => g.id)))
+  const viewers = await productViewerIds([...new Set([...productRows.map((p) => p.id), ...assetRows.map((a) => a.productId)])], { includeArchived: true })
+  const canSee = (productId: string) => viewers.get(productId)!.has(userId)
   return [
-    ...productRows.map((p) => ({ subjectType: 'product' as const, subjectId: p.id, name: p.name, context: null as string | null, href: `/products/${p.slug}` })),
-    ...assetRows.map((a) => ({ subjectType: 'asset' as const, subjectId: a.id, name: a.name, context: a.productName, href: `/assets/${a.id}` })),
+    ...productRows.filter((p) => canSee(p.id)).map((p) => ({ subjectType: 'product' as const, subjectId: p.id, name: p.name, context: null as string | null, href: `/products/${p.slug}` })),
+    ...assetRows.filter((a) => canSee(a.productId)).map((a) => ({ subjectType: 'asset' as const, subjectId: a.id, name: a.name, context: a.productName, href: `/assets/${a.id}` })),
   ].sort((a, b) => a.name.localeCompare(b.name))
 }
 

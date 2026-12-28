@@ -48,7 +48,7 @@ export function WorkItemsClient({
   products,
   assets,
   assetDebtInfo = [],
-  members = [],
+  membersByProduct = {},
   scopedProductId,
   currentUserId,
 }: {
@@ -57,7 +57,8 @@ export function WorkItemsClient({
   products: ProductOption[]
   assets: AssetOption[]
   assetDebtInfo?: AssetDebtInfo[]
-  members?: { id: string; name: string }[]
+  /** People who can see each product: who its items can be given to. */
+  membersByProduct?: Record<string, { id: string; name: string }[]>
   scopedProductId: string | null
   currentUserId?: string
 }) {
@@ -215,7 +216,7 @@ export function WorkItemsClient({
         plans={plans}
         products={products}
         assets={assets}
-        members={members}
+        members={openItem ? membersByProduct[openItem.productId] : undefined}
         scopedProductId={scopedProductId}
         onClose={closePanel}
       />

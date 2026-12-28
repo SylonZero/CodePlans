@@ -264,6 +264,7 @@ export function PlanTasksSection({
   planId,
   planTitle = '',
   members = [],
+  assignees = [],
   otherPlans = [],
   startBlocked = null,
 }: {
@@ -272,7 +273,10 @@ export function PlanTasksSection({
   workItems?: LinkedItem[]
   planId: string
   planTitle?: string
+  /** People a task can be assigned to. */
   members?: MemberOption[]
+  /** People tasks are assigned to now, who may since have lost access. */
+  assignees?: MemberOption[]
   otherPlans?: PlanOption[]
   /** The review workflow won't let this plan's tasks start yet. */
   startBlocked?: { byWorkflow: boolean; reasons: string[]; needs: ApprovalNeeds } | null
@@ -297,7 +301,7 @@ export function PlanTasksSection({
       planId,
       planTitle,
       assetName: null,
-      assigneeName: members.find((m) => m.id === t.assigneeId)?.name ?? null,
+      assigneeName: [...members, ...assignees].find((m) => m.id === t.assigneeId)?.name ?? null,
     }
   })()
   const [view, setView] = useState<'list' | 'board'>('list')

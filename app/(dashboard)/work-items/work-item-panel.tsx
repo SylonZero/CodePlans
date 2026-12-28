@@ -35,6 +35,7 @@ import { RichTextField } from '@/components/rich-text-field'
 import type { WorkItemStatus } from '@/lib/types'
 import type { WorkItemWithContext } from '@/lib/db/queries'
 import { cn } from '@/lib/utils'
+import { withCurrentPerson } from '@/lib/people'
 import { TriageBlock } from './triage-block'
 import { WorkItemTasks } from './work-item-tasks'
 import {
@@ -307,7 +308,7 @@ function WorkItemEditor({
               <SelectTrigger><SelectValue placeholder="Unowned" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="none">Unowned</SelectItem>
-                {members.map((m) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
+                {withCurrentPerson(members, item.ownerId, item.ownerName).map((m) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>

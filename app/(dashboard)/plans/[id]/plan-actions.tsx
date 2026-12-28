@@ -46,7 +46,7 @@ import {
   type CloseOutInput,
 } from '../../actions'
 import type { CodePlanDetail } from '@/lib/db/queries'
-import type { TeamMember } from '@/lib/types'
+import { withCurrentPerson, type PersonOption } from '@/lib/people'
 import { ActivationNotice, type ApprovalNeeds } from '@/components/activation-notice'
 import type { CloseOutRecord, OpenLinkedWorkItem } from '@/lib/db/close-out'
 import { closeOutToasts, EMPTY_CLOSE_OUT_RECORD, useCloseOut } from '@/components/use-close-out'
@@ -68,7 +68,7 @@ const PRIORITIES = [
 
 interface Props {
   plan: CodePlanDetail
-  teamMembers: TeamMember[]
+  members: PersonOption[]
 }
 
 export type PlanActivation = { allowed: boolean; warning: string | null; reasons: string[]; blockedByWorkflow: boolean; level: string; approvalNote?: string | null }
@@ -250,7 +250,7 @@ export function DeletePlanButton({
   )
 }
 
-export function PlanEditSheet({ plan, members = [] }: { plan: CodePlanDetail; members?: { id: string; name: string }[] }) {
+export function PlanEditSheet({ plan, members = [] }: { plan: CodePlanDetail; members?: PersonOption[] }) {
   const [ownerId, setOwnerId] = useState<string>(plan.ownerId ?? 'none')
   const [open, setOpen] = useState(false)
   const [type, setType] = useState(plan.type)
@@ -326,7 +326,7 @@ export function PlanEditSheet({ plan, members = [] }: { plan: CodePlanDetail; me
                 <SelectTrigger><SelectValue placeholder="Unowned" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="none">Unowned</SelectItem>
-                  {members.map((m) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
+                  {withCurrentPerson(members, plan.ownerId, plan.ownerName).map((m) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
@@ -352,7 +352,7 @@ export function PlanEditSheet({ plan, members = [] }: { plan: CodePlanDetail; me
   )
 }
 
-export function AddTaskDialog({ plan, teamMembers }: Props) {
+export function AddTaskDialog({ plan, members }: Props) {
   const [open, setOpen] = useState(false)
   const [priority, setPriority] = useState<string>('medium')
   const [assigneeId, setAssigneeId] = useState<string>('none')
@@ -435,7 +435,7 @@ export function AddTaskDialog({ plan, teamMembers }: Props) {
               <Input id="task-effort" name="estimatedEffort" type="number" min="0.5" step="0.5" placeholder="e.g. 4" />
             </div>
           </div>
-          {teamMembers.length > 0 && (
+          {members.length > 0 && (
             <div className="space-y-2">
               <Label htmlFor="task-assignee">Assignee</Label>
               <Select value={assigneeId} onValueChange={setAssigneeId}>
@@ -444,8 +444,8 @@ export function AddTaskDialog({ plan, teamMembers }: Props) {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="none">Unassigned</SelectItem>
-                  {teamMembers.map((m) => (
-                    <SelectItem key={m.userId} value={m.userId}>{m.user.name}</SelectItem>
+                  {members.map((m) => (
+                    <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>

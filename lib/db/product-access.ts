@@ -114,6 +114,52 @@ export async function canSeeProduct(
   return !!grant
 }
 
+/**
+ * canSeeProduct for many people at once: who may open each product. Use it to
+ * choose people (mentions, notification recipients, owners and assignees);
+ * productVisibilitySql is the same rule for choosing products. A product that
+ * doesn't exist has no viewers.
+ */
+export async function productViewerIds(
+  productIds: string[],
+  opts: { includeArchived?: boolean } = {},
+): Promise<Map<string, Set<string>>> {
+  const viewers = new Map<string, Set<string>>(productIds.map((id) => [id, new Set<string>()]))
+  if (viewers.size === 0) return viewers
+  const rows = (await db.select().from(products).where(inArray(products.id, [...viewers.keys()])))
+    .filter((p) => !p.archivedAt || opts.includeArchived)
+  const orgIds = [...new Set(rows.map((p) => p.organizationId).filter((id): id is string => !!id))]
+  const restrictedIds = rows.filter((p) => p.accessRestricted).map((p) => p.id)
+  const [members, grants] = await Promise.all([
+    orgIds.length
+      ? db
+          .select({
+            organizationId: organizationMembers.organizationId,
+            userId: organizationMembers.userId,
+            role: organizationMembers.role,
+          })
+          .from(organizationMembers)
+          .where(and(inArray(organizationMembers.organizationId, orgIds), isNotNull(organizationMembers.joinedAt)))
+      : [],
+    restrictedIds.length
+      ? db
+          .select({ productId: productAccessGrants.productId, userId: productAccessGrants.userId })
+          .from(productAccessGrants)
+          .where(inArray(productAccessGrants.productId, restrictedIds))
+      : [],
+  ])
+  const granted = new Set(grants.map((g) => `${g.productId}:${g.userId}`))
+  for (const p of rows) {
+    const ids = viewers.get(p.id)!
+    ids.add(p.creatorId)
+    for (const m of members) {
+      if (m.organizationId !== p.organizationId) continue
+      if (!p.accessRestricted || m.role === 'owner' || m.role === 'admin' || granted.has(`${p.id}:${m.userId}`)) ids.add(m.userId)
+    }
+  }
+  return viewers
+}
+
 async function isOrgAdminForProduct(organizationId: string, userId: string): Promise<boolean> {
   const member = await db.query.organizationMembers.findFirst({
     where: and(

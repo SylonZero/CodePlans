@@ -29,7 +29,7 @@ import {
   assetCapabilities,
   recordProposals,
 } from './schema'
-import { asc, eq, and, sql, desc, or, inArray, gte, isNotNull, isNull, count } from 'drizzle-orm'
+import { asc, eq, and, sql, desc, or, inArray, notInArray, gte, isNotNull, isNull, count } from 'drizzle-orm'
 import type {
   Product,
   Asset,
@@ -977,6 +977,15 @@ function workItemColumns() {
   }
 }
 
+/** Flat list of accessible products, by name — for the product switcher. */
+export async function getProductOptions(userId: string): Promise<{ id: string; name: string; slug: string }[]> {
+  return db
+    .select({ id: products.id, name: products.name, slug: products.slug })
+    .from(products)
+    .where(await productAccessWhere(userId))
+    .orderBy(products.name)
+}
+
 /** Flat list of assets across accessible products — for dropdowns. */
 export async function getAssetOptions(
   userId: string,
@@ -1903,13 +1912,18 @@ function activityPresentation(entityType: string, event: string, payload: Record
   return null
 }
 
+/**
+ * Recent events in the person's workspaces, on products they can see. An event
+ * whose product was deleted (or never recorded) can't be checked any more, so
+ * only the workspace's admins and whoever did it see that one.
+ */
 export async function getActivityFeed(userId: string, limit = 15, opts: { productId?: string } = {}): Promise<ActivityItem[]> {
-  const memberships = await db
-    .select({ organizationId: organizationMembers.organizationId })
-    .from(organizationMembers)
-    .where(and(eq(organizationMembers.userId, userId), isNotNull(organizationMembers.joinedAt)))
-  const orgIds = memberships.map((m) => m.organizationId)
+  const { loadProductAccessContext, productVisibilitySql } = await import('./product-access')
+  const access = await loadProductAccessContext(userId)
+  const { orgIds, adminOrgIds } = access
   if (orgIds.length === 0) return []
+  const visible = db.select({ id: products.id }).from(products).where(productVisibilitySql(userId, access))
+  const existing = db.select({ id: products.id }).from(products)
 
   const rows = await db
     .select({
@@ -1923,7 +1937,17 @@ export async function getActivityFeed(userId: string, limit = 15, opts: { produc
     })
     .from(syncLog)
     .leftJoin(users, eq(syncLog.actorId, users.id))
-    .where(and(inArray(syncLog.organizationId, orgIds), opts.productId ? eq(syncLog.productId, opts.productId) : undefined))
+    .where(and(
+      inArray(syncLog.organizationId, orgIds),
+      or(
+        inArray(syncLog.productId, visible),
+        and(
+          or(isNull(syncLog.productId), notInArray(syncLog.productId, existing)),
+          or(eq(syncLog.actorId, userId), adminOrgIds.length ? inArray(syncLog.organizationId, adminOrgIds) : undefined),
+        ),
+      ),
+      opts.productId ? eq(syncLog.productId, opts.productId) : undefined,
+    ))
     .orderBy(desc(syncLog.createdAt))
     .limit(limit * 2) // headroom: some rows don't map to a feed entry
 
