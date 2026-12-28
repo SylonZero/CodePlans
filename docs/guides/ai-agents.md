@@ -38,7 +38,7 @@ the server and adds the CodePlans [agent skills](agent-skills.md):
 `/plugin marketplace add SylonZero/CodePlans`, then
 `/plugin install codeplans@codeplans`.
 
-## The tool catalog (90 tools)
+## The tool catalog (93 tools)
 
 **Read** (any key):
 
@@ -49,7 +49,7 @@ the server and adds the CodePlans [agent skills](agent-skills.md):
 | Demand & debt | `list_work_items` · `get_work_item` · `get_tech_debt_register` |
 | Plans & tasks | `list_code_plans` · `get_code_plan` |
 | Releases & history | `list_releases` · `get_release` · `get_asset_history` |
-| Asset record | `get_asset_record` |
+| Asset record | `get_asset_record` · `list_record_proposals` |
 | Specs | `get_spec` · `list_specs` · `list_spec_revisions` · `get_spec_revision` · `get_spec_outline` · `get_spec_section` · `diff_spec` |
 | People & reviews | `list_product_people` · `get_review` · `list_reviews` · `get_review_queue` · `list_comments` |
 | My work | `get_my_work` · `list_notifications` |
@@ -65,7 +65,7 @@ the server and adds the CodePlans [agent skills](agent-skills.md):
 | Tasks | `plan_work_item` · `create_task` · `update_task` · `update_task_status` · `reorder_tasks` |
 | Releases | `create_release` · `update_release` · `attach_plan_to_release` · `detach_plan_from_release` · `set_release_asset` · `ship_release` |
 | History | `record_design_note` |
-| Asset record | `graduate_work_item` |
+| Asset record | `propose_record_changes` · `decide_record_proposals` · `graduate_work_item` |
 | Specs | `create_spec` · `update_spec` · `supersede_spec` · `link_spec` · `unlink_spec` |
 | Collaboration | `add_comment` · `resolve_comment` · `request_review` |
 | Reviews (the key owner's own decisions) | `decide_review` · `approve_spec` · `add_reviewers` · `remove_reviewer` · `withdraw_review` |
@@ -161,7 +161,8 @@ work lands, `update_plan_asset` to record branch/PR status, `create_work_item`
 `true` for every linked open item that is safe to resolve, which leaves out
 items with unfinished tasks). Completing a plan
 never resolves work items on its own; the result lists the ones still open in
-`openLinkedWorkItems`. Then
+`openLinkedWorkItems`. In the same call, `recordChanges` says what each
+delivered feature or enhancement changed in its asset's record (below). Then
 `record_design_note` on each significantly changed asset — one paragraph on
 what changed structurally and why, anchored to the plan so the note carries
 lineage. To revise a linked spec at the same time, provide `revisesSpecId`,
@@ -171,16 +172,32 @@ in the UI, attributed to the key's owner.
 
 **Learning what an asset does today** — `get_asset_record` returns the
 capabilities register (each with the `deliveries` that introduced and improved
-it, and the release each one's plan is in now), open known issues, the debt register, graduation candidates, and a separate `activeSpecs`
-collection. After resolving a feature or enhancement, `graduate_work_item`
-promotes it into the capabilities register and pins its linked spec's current
-version. Supply `sourceSpecId` when several specs are linked. Re-graduation
-returns the original receipt. Compare each active spec's `currentVersion`
+it, and the release each one's plan is in now), open known issues, the debt register, delivered items nobody has recorded yet (`candidates`), how many
+proposed changes are waiting, and a separate `activeSpecs` collection. Compare each active spec's `currentVersion`
 with `deliveredThroughVersion` to see revisions not yet confirmed by delivery.
 Null means no delivery on this asset recorded a version; `deliveryState` says
 whether the work itself is delivered. Specs remain design intent and never
 become capabilities merely because they were linked. See the
 [native specs guide](using-specs.md).
+
+**Changing the record** — agents propose, people decide. Send `recordChanges`
+with `complete_plan` or `ship_release`, or call `propose_record_changes` at any
+other time. Each change has a `kind`:
+
+| Kind | Meaning |
+|---|---|
+| `improve` | Delivered items made an existing capability better. Prefer this when one already covers the work |
+| `add` | The asset does something new |
+| `no_change` | Delivered items changed nothing about what the asset does |
+| `update` / `remove` / `verify` | The recorded text is wrong, no longer true, or was checked and still holds |
+
+A change waits on the asset's Record tab until someone accepts it. If the
+person has already said yes to those exact changes in your conversation, pass
+`acceptRecordChanges: true`, or record their answer to filed ones with
+`decide_record_proposals`. It is stored as their decision, recorded by an
+agent. A rejected change keeps its reason and isn't filed again unless the
+evidence cites a newer commit. `graduate_work_item` still works and files an
+`add` proposal.
 
 **At release time** — `create_release`, `attach_plan_to_release`,
 `set_release_asset` to stamp versions, `ship_release` (it warns if assets

@@ -112,8 +112,9 @@ layout, because stored layout would make the map a document again, and
 documents rot.
 
 **2. Keep delivered claims distinct from intent.** A capability enters the
-asset Record by graduating from a resolved work item. Later items can improve
-it instead of adding another entry, so a capability lists every delivery that
+asset Record when a person says a delivered work item added it. Agents can
+propose that change, but only a person's decision writes it. Later items can
+improve a capability instead of adding another entry, so a capability lists every delivery that
 built it, each with its work item, plan, release and pinned spec version. The
 app calls capabilities **Core features**. Native specs describe intent. Record
 shows them in a separate section so a spec at v3 can visibly coexist with a
@@ -127,7 +128,7 @@ events. Shipped releases become read-only, because the record of what shipped
 must stay trustworthy. Corrections reopen deliberately.
 
 **4. Agents are first-class users.** Everything the UI can do to the model,
-the MCP server exposes — currently 90 tools, with the same access rules and
+the MCP server exposes — currently 93 tools, with the same access rules and
 guardrails enforced at the tool layer (shipped releases reject mutation,
 mirrored items reject writes to tracker-owned fields). Modeling guidance
 ships *inside* the tools (`get_modeling_guide`, and heuristics in tool

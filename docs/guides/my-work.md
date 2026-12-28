@@ -44,6 +44,12 @@ Developer, Code owner, Architect and Eng manager. A lens puts its items first
 | Architect | Reviews in your area; plans with the most coordination (assets, repositories, dependencies between them); active specs linked to nothing |
 | Eng manager | Plans at risk (deadline within a week with open tasks); release readiness (open plans, assets missing a version); work merged or completed but not shipped |
 
+## Proposed record changes
+
+When an agent proposes a change to an asset's record, the asset's owners see it
+here. Open it to accept, edit or reject on the asset's
+[Record tab](asset-history.md#history-and-record).
+
 ## Evidence gaps
 
 CodePlans never infers that something was delivered. When the record is
@@ -53,7 +59,7 @@ incomplete, it asks the person who can complete it:
 |---|---|
 | A completed plan with an asset that never recorded a PR | Plan owner |
 | An upcoming release with an asset missing a version stamp | That asset's code owners and the product's engineering managers |
-| A resolved feature not graduated into its asset's record after a week | The asset's code owners |
+| A resolved feature nobody has recorded on its asset after a week | The asset's code owners |
 | An active plan built on a spec that has changed since its last approval | Plan owner and the product's architects |
 | An active spec with no approval covering it, in a guided or gated product | Spec author |
 
@@ -63,7 +69,7 @@ The bell in the header shows unread notifications. Each one says why you
 received it, and nobody is notified about their own actions. People are told
 about review requests and outcomes, mentions and replies, spec changes that
 touch their assets or approvals, new work on their assets, assignments, plan
-activation and completion, releases shipped, graduations and new
+activation and completion, releases shipped, core features added or improved, and new
 responsibilities.
 
 Admins can also send notifications by email and to a Slack channel, and

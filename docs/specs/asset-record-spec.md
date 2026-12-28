@@ -116,6 +116,13 @@ prose. When lineage rows are later deleted, the FK goes null but the captured
 
 ### 4.3 Agents propose, humans accept
 
+> **As built (v0.7.26).** Proposals are decided on the Record tab, in the
+> complete and ship dialogs, or by an agent recording a decision its person
+> stated. The tools are `propose_record_changes`, `list_record_proposals` and
+> `decide_record_proposals`; `graduate_work_item` now files an `add` proposal.
+> Any write key can record a stated decision, so §7's admin-key gate on
+> `resolve_record_proposal` was not built. There is no Accept all.
+
 Reconciliation output lands in a review queue, never directly in the record —
 including capability *removals*, which are the most damaging kind of silent
 drift correction to get wrong. Accepting is deliberately cheap (one click,

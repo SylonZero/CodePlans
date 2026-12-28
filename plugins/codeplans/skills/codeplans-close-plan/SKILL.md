@@ -1,6 +1,6 @@
 ---
 name: codeplans-close-plan
-description: Close out a finished CodePlans code plan. Confirms delivery, completes the plan, records a design note on each significantly changed asset (revising linked specs), and graduates resolved features into the asset record. Use when a plan's PRs have merged and the user wants to wrap it up.
+description: Close out a finished CodePlans code plan. Confirms delivery, drafts what the work changed in each asset's record, and after one yes completes the plan, resolves its work items, updates the record and adds design notes. Use when a plan's PRs have merged and the user wants to wrap it up.
 ---
 
 # Close out a code plan
@@ -20,34 +20,55 @@ under **Settings → API Keys** and run
    and ask how to proceed. Unfinished pieces can become work items
    (`create_work_item`) rather than blocking completion. A linked item with
    no tasks was never planned; ask whether it was really delivered.
-3. **Decide which linked work items this plan delivered.** `get_code_plan`
-   lists them in `linkedWorkItems`. The ones still `open`, `planned` or
-   `in_progress` keep counting as open after the plan completes unless you
-   resolve them. Split them into delivered (resolve) and real follow-ups
-   (leave open). An item also linked to another draft or active plan stays
-   open unless this plan finished it.
-4. **Complete and resolve in one call**: ASK before calling `complete_plan`,
-   because it posts completion comments to linked tracker issues. Pass
-   `resolveLinkedWorkItems`: the ids of the delivered items, or `true` to
-   resolve every linked open item that is not mirrored from a tracker, not on
-   another open plan, and has no unfinished tasks. Read the result: `resolvedWorkItems` is what closed,
-   `skippedWorkItems` says why something didn't, and `openLinkedWorkItems`
-   is what is still open. Tell the user about anything left open and why.
-5. **Design notes**: for each significantly changed asset,
+3. **Sort the linked work items.** `get_code_plan` lists them in
+   `linkedWorkItems`. The ones still `open`, `planned` or `in_progress` keep
+   counting as open after the plan completes unless you resolve them. Split
+   them into delivered (resolve) and real follow-ups (leave open). An item
+   also linked to another draft or active plan stays open unless this plan
+   finished it.
+4. **Draft what changed in the record.** The record says what each asset does
+   today, as a list of core features (`capabilities`). For each asset with a
+   delivered `feature` or `enhancement`, read `get_asset_record` and the
+   merged changes, then draft one entry per delivered item in `recordChanges`:
+   - `improve`, with the `capabilityId`: an existing core feature now does
+     more. Prefer this whenever one already covers the area. Give a one-line
+     `summary` of what was added. Send a new `description` only if the current
+     text is no longer true.
+   - `add`: the asset does something no core feature covers. Write the `title`
+     as what it does now, not as the task that built it. Several items that
+     built one thing together share one entry in `workItemIds`.
+   - `no_change`: nothing about what the asset does changed.
+
+   Each entry needs `workItemIds`. When an item has several linked specs, add
+   the `specId` it delivered. An item with no asset can't be recorded: propose
+   an asset for it (`update_work_item`). Bugs, tech debt and items already in
+   the record need no entry.
+5. **Show one summary and ASK once.** List the items to resolve, the record
+   changes in plain words ("Improves *Search*: filters by owner"), the items
+   that stay open and why, and any spec the plan creates or revises that is
+   still draft or in review. Say that completing the plan posts comments on
+   linked tracker issues.
+6. **On a yes, make one call**: `complete_plan` with `resolveLinkedWorkItems`
+   (the ids of the delivered items), `recordChanges` and
+   `acceptRecordChanges: true`. If the person changed an entry, send their
+   version. If they agreed to complete the plan but not to the record changes,
+   leave `acceptRecordChanges` out: the changes are filed for someone to decide
+   on the asset's Record tab. Never set it without a yes to those entries.
+7. **Read the result.** `resolvedWorkItems` is what closed,
+   `skippedWorkItems` says why something didn't, `openLinkedWorkItems` is
+   still open, `recordChanges` has an outcome per entry, and
+   `unrecordedWorkItems` are delivered items nobody has decided on. Report
+   anything that didn't go through.
+8. **Design notes**: for each significantly changed asset,
    `record_design_note` with `assetId`, `codePlanId`, a `title`, and a one
    paragraph `body` on what changed structurally and why. Skip assets with
    only trivial changes. If the work changed what a linked spec says, pass
    `revisesSpecId`, `revisedSpecBody` (the full updated markdown) and
    `expectedSpecVersion` (read with `get_spec`), so the note and the spec
    revision are saved together.
-6. **Graduate capabilities**: for each resolved `feature` or `enhancement`
-   item, `graduate_work_item` puts it in the asset's capabilities register
-   with its delivery lineage. When the item has several linked specs, pass
-   `sourceSpecId`. Graduating again is harmless; it returns the original
-   record.
-7. Show the user the closed plan and the notes recorded. If the plan belongs
-   in a release, suggest `/codeplans-release`.
+9. If the plan belongs in a release, suggest `/codeplans-release`.
 
-Completing a plan and graduating items need a read/write key. With an
-author-only key, do the checks and the design notes, then tell the user to
-complete the plan in the app.
+Completing a plan and accepting record changes need a read/write key. With an
+author-only key, do the checks and design notes, file the record changes with
+`propose_record_changes`, then tell the user to complete the plan in the app,
+where the dialog starts from what you filed.
