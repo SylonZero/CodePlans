@@ -13,7 +13,7 @@ import {
 import {
   assetCapabilities, assetCapabilityDeliveries, assets, codePlans, recordProposalItems, recordProposals, specLinks, specs, users, workItemCodePlans, workItems,
 } from './schema'
-import type { RecordChange, RecordChangeKind, RecordEvidence, RecordProposalStatus } from '@/lib/record-changes'
+import { sameCommit, type RecordChange, type RecordChangeKind, type RecordEvidence, type RecordProposalStatus } from '@/lib/record-changes'
 
 type ProposalRow = typeof recordProposals.$inferSelect
 type CapabilityRow = typeof assetCapabilities.$inferSelect
@@ -65,6 +65,9 @@ class CapabilityChangedError extends RecordChangeError {
     super(CHANGED_MESSAGE)
   }
 }
+
+/** Someone edited it, or work was delivered to it, after the last check. That check no longer settles it. */
+export const changedSinceCheck = (c: Pick<CapabilityRow, 'verifiedAt' | 'updatedAt'>) => !!c.verifiedAt && c.updatedAt > c.verifiedAt
 
 const normalized = (title: string) => title.trim().toLowerCase().replace(/\s+/g, ' ')
 
@@ -140,7 +143,8 @@ async function repeatOf(c: CheckedChange): Promise<Omit<RecordChangeResult, 'ind
   const proposed = itemIds.length ? [...(await pendingProposalFor(itemIds)).values()][0] : undefined
   if (proposed) return pending({ id: proposed })
 
-  if (change.kind === 'verify' && capability!.verifiedCommit === change.evidence?.commit) {
+  // This text was already checked at this commit, and nothing has changed it since.
+  if (capability && change.kind !== 'improve' && sameCommit(capability.verifiedCommit, change.evidence?.commit) && !changedSinceCheck(capability)) {
     return { outcome: 'already_recorded', capabilityId: capability!.id, title: capability!.title }
   }
   const newCapability = change.kind === 'add' && !itemIds.length
@@ -166,7 +170,7 @@ async function repeatOf(c: CheckedChange): Promise<Omit<RecordChangeResult, 'ind
   if (open) return pending(open)
   // Rejected once: only code nobody has judged yet reopens the question.
   const commit = change.evidence?.commit
-  if (!same.length || (commit && same.every((p) => p.evidence.commit !== commit))) return null
+  if (!same.length || (commit && !same.some((p) => sameCommit(p.evidence.commit, commit)))) return null
   return { outcome: 'already_rejected', proposalId: same[0].id, title: titleOf(c), ...(same[0].reason ? { reason: same[0].reason } : {}) }
 }
 
@@ -253,7 +257,7 @@ async function accept(tx: Tx, proposal: ProposalRow, itemIds: string[], pins: Ma
       if (!itemIds.length) {
         ;[capability] = await tx.insert(assetCapabilities).values({
           ...createdBy(actor), assetId: proposal.assetId, title: proposal.title!, description: proposal.description ?? '',
-          area: proposal.area?.trim() || undefined, source: 'reconciled', ...verified,
+          area: proposal.area?.trim() || undefined, source: 'reconciled', createdAt: now, updatedAt: now, ...verified,
         }).returning()
       } else if (commit) capability = await revise(capability!.id, verified, false)
       break

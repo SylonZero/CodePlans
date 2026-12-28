@@ -387,6 +387,12 @@ export const getWikiProduct = cache(
           specKey: d.specId && `spec:${d.specId}`,
           specVersion: d.specVersion,
         })),
+        verified: c.verifiedAt
+          ? {
+              at: c.verifiedAt.toISOString(),
+              commit: c.verifiedCommit ?? undefined,
+            }
+          : undefined,
         editUrl: `/assets/${c.assetId}`,
       })
     }

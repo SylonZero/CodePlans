@@ -199,6 +199,14 @@ agent. A rejected change keeps its reason and isn't filed again unless the
 evidence cites a newer commit. `graduate_work_item` still works and files an
 `add` proposal.
 
+**Checking the record against the code** — `/codeplans-check-record` reads one
+asset's code and files `verify`, `update`, `remove` and `add` changes, each with
+`evidence`: the `files`, the `commit` and a short `note`. Use the last commit
+that touched the asset's own paths. A short hash matches the full one. A change
+to text already checked at that commit comes back `already_recorded`, unless
+`changedSinceCheck` is set on the capability. See
+[Checking the record](asset-history.md#checking-the-record-against-the-code).
+
 **At release time** — `create_release`, `attach_plan_to_release`,
 `set_release_asset` to stamp versions, `ship_release` (it warns if assets
 lack version stamps). `ship_release` takes the same `resolveLinkedWorkItems`
@@ -208,7 +216,8 @@ the plans delivered.
 
 Each of these workflows is also published as an agent skill
 (`/codeplans-context`, `/codeplans-work`, `/codeplans-log`,
-`/codeplans-spec`, `/codeplans-close-plan`, `/codeplans-release` and more).
+`/codeplans-spec`, `/codeplans-close-plan`, `/codeplans-release`,
+`/codeplans-check-record` and more).
 Install them with `npx skills add SylonZero/CodePlans`, or in Claude Code as a plugin that also
 connects the MCP server. See [Agent Skills](agent-skills.md).
 
@@ -262,8 +271,5 @@ nothing is saved or published until you confirm.
 
 ## What's next
 
-The [Asset Record spec](../specs/asset-record-spec.md) extends this loop:
-agents will reconcile each asset's recorded capabilities against the actual
-code and file proposals a human accepts — CodePlans as a system of record
-that stays honest because keeping it honest is cheaper than letting it
-drift.
+The [Asset Record spec](../specs/asset-record-spec.md) has one part left:
+publishing a release's notes to GitHub from CodePlans.

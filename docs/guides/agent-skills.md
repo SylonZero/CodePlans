@@ -3,7 +3,7 @@
 CodePlans publishes a set of agent skills: short instructions that teach a
 coding agent the CodePlans workflows (model a repo, read an asset's story
 before changing it, plan and carry out the work, log it, keep specs current,
-close plans, ship releases). They use the [MCP server](ai-agents.md), so the
+close plans, ship releases, check a record against the code). They use the [MCP server](ai-agents.md), so the
 agent needs a
 CodePlans API key either way.
 
@@ -86,6 +86,7 @@ before anyone planned it.
 | `/codeplans-spec` | Read, create, revise or supersede a spec and link it to assets, work items and plans. See [Native Specs](using-specs.md). |
 | `/codeplans-close-plan` | Finish a plan with one confirmation: resolve what it delivered, update what each asset's record says it does, and add design notes (revising linked specs). |
 | `/codeplans-release` | Create a release, attach its plans, stamp asset versions, record what it changed and ship it. See [Releases & Versions](releases-and-versions.md). |
+| `/codeplans-check-record` | Compare what an asset's record says it does with its code, and propose corrections. Also drafts the first core features for an asset that has none. See [Checking the record against the code](asset-history.md#checking-the-record-against-the-code). |
 | `/codeplans-my-work` | Show what's waiting on you, pick the next thing to do, and work through your reviews. |
 | `/codeplans-capture` | Import an existing docs folder as plans, work items and native specs. See [Capturing a Docs Corpus](capturing-docs.md). |
 
@@ -96,7 +97,8 @@ Every skill that writes asks before the steps people would want to check:
 `/codeplans-model` and `/codeplans-capture` propose changes before making
 them, `/codeplans-work` shows you the plan before activating it, and
 `request_review`, `complete_plan` and `ship_release` always need your
-go-ahead.
+go-ahead. `/codeplans-check-record` files its changes as proposals, which do
+nothing until a person accepts them.
 
 ### Which API key
 

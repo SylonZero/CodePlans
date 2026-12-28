@@ -89,7 +89,7 @@ describe('wiki pages', () => {
     assets: [asset('web', { name: 'Web app' }), asset('api', { name: 'API' })],
     dependencies: depends(['web', 'api']),
     documents: [
-      capability('edit', 'web', { title: 'Plan editor', area: 'editor', body: 'Write a plan.' }),
+      capability('edit', 'web', { title: 'Plan editor', area: 'editor', body: 'Write a plan.', verified: { at: '2026-12-01T10:00:00.000Z', commit: '1a2b3c4d5e6f7a8b' } }),
       item('1', 'web', { title: 'Undo is lost', area: 'editor' }),
       about('web', 'Where people plan.'),
       about('api'),
@@ -124,7 +124,7 @@ describe('wiki pages', () => {
         siblings: tilesOf(data, 'web'),
       }),
     )
-    for (const text of ['Plan editor', 'Write a plan.', 'Undo is lost', 'How it got here'])
+    for (const text of ['Plan editor', 'Write a plan.', 'Undo is lost', 'How it got here', 'Checked against the code', '1a2b3c4d5e6f'])
       expect(html).toContain(text)
   })
 })

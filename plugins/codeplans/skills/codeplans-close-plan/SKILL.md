@@ -66,7 +66,9 @@ under **Settings → API Keys** and run
    `revisesSpecId`, `revisedSpecBody` (the full updated markdown) and
    `expectedSpecVersion` (read with `get_spec`), so the note and the spec
    revision are saved together.
-9. If the plan belongs in a release, suggest `/codeplans-release`.
+9. If the plan belongs in a release, suggest `/codeplans-release`. If an
+   asset's record was empty or looked out of date, suggest
+   `/codeplans-check-record` for it.
 
 Completing a plan and accepting record changes need a read/write key. With an
 author-only key, do the checks and design notes, file the record changes with

@@ -21,7 +21,8 @@ a key from **Settings → API Keys**.
      `deliveries` that built them), open known issues, pattern decisions, and
      active specs. A spec whose `currentVersion` is ahead of its
      `deliveredThroughVersion` describes something not built yet. When that
-     is null, `deliveryState` says whether the work was delivered.
+     is null, `deliveryState` says whether the work was delivered. Trust the
+     code over a capability with no `verifiedAt`, or with `changedSinceCheck`.
    - `get_tech_debt_register` for the product: what's known to be rotten.
 3. **Check for work in flight**: `list_code_plans` for the product, and
    `list_work_items` with `status: in_progress`. If an active plan or an item
@@ -39,4 +40,5 @@ it short, and quote the design notes that matter.
 
 Don't write anything. To plan the change and track it while you code, continue
 with `/codeplans-work`; to record work that is already done, use
-`/codeplans-log`.
+`/codeplans-log`. If the record is empty or disagrees with the code, suggest
+`/codeplans-check-record`.

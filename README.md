@@ -447,7 +447,7 @@ In VS Code's Copilot Chat instead, add the same URL/header under a `"servers"` e
 }
 ```
 
-**Agent skills** — CodePlans publishes [agent skills](docs/guides/agent-skills.md) for its workflows (`/codeplans-model`, `/codeplans-context`, `/codeplans-work`, `/codeplans-log`, `/codeplans-spec`, `/codeplans-close-plan`, `/codeplans-release`, `/codeplans-my-work`, `/codeplans-capture`). In Claude Code, the plugin installs them and connects the MCP server in one go; it asks for your CodePlans URL and API key:
+**Agent skills** — CodePlans publishes [agent skills](docs/guides/agent-skills.md) for its workflows (`/codeplans-model`, `/codeplans-context`, `/codeplans-work`, `/codeplans-log`, `/codeplans-spec`, `/codeplans-close-plan`, `/codeplans-release`, `/codeplans-check-record`, `/codeplans-my-work`, `/codeplans-capture`). In Claude Code, the plugin installs them and connects the MCP server in one go; it asks for your CodePlans URL and API key:
 
 ```text
 /plugin marketplace add SylonZero/CodePlans
@@ -507,7 +507,8 @@ See the [CLI guide](docs/guides/cli.md).
 - [x] **[v0.5.2 — Asset archive & attribution visibility](https://github.com/SylonZero/CodePlans/releases/tag/v0.5.2):** Asset delete replaced with a reversible archive/soft-delete tombstone — hidden from lists/pickers/Atlas but nothing referencing it is touched — plus `archive_asset`/`restore_asset` MCP tools disclosing reference counts; `createdById`/`updatedById` now exposed through the query layer (plans, tasks, work items, releases), closing a gap from v0.5.1 where attribution was backfilled but never surfaced to readers
 - [x] **[v0.5.3 — Product archive & hardened authorization](https://github.com/SylonZero/CodePlans/releases/tag/v0.5.3):** Product hard-delete replaced with the same archive/soft-delete tombstone, the highest blast radius in the schema — nothing beneath a product (assets, plans, releases, work items, specs) is touched, it just stops resolving until restored; `archive_product`/`restore_product` MCP tools; typed-name confirmation with a full blast-radius breakdown in the UI; and a closed access-control gap where `updateAssetAction` had no check that the asset was actually accessible to the caller. Completes the deletion & audit initiative started in v0.5.1
 - [x] **Collaboration loop (next release)** (see [`docs/specs/collaboration-review-notifications-spec.md`](docs/specs/collaboration-review-notifications-spec.md)): responsibilities, plan and spec reviews pinned to a version with Open/Guided workflows, anchored comments with @mentions, spec revision history and diffs, the My Work inbox with role lenses and evidence gaps, and notifications in-app, by email (Resend) and to Slack with admin rules, opt-outs and mutes
-- [ ] **Planned — Reconciliation & round-trip engineering** (see [`docs/specs/asset-record-spec.md`](docs/specs/asset-record-spec.md)): agent reconciliation proposals, release publishing
+- [x] **v0.7.25–v0.7.28 — A record that stays true** (see [Asset history and record](docs/guides/asset-history.md#history-and-record)): core features with every delivery that built them, record changes captured when a plan or release closes, and agent checks of the record against the code that a person accepts
+- [ ] **Planned — Release publishing** (see [`docs/specs/asset-record-spec.md`](docs/specs/asset-record-spec.md)): publish a release's notes to GitHub
 - [ ] AI-assisted effort estimation
 
 See [`docs/app-spec.md`](docs/app-spec.md) for the full current state of the app, and [`docs/specs/design-spec-v3.md`](docs/specs/design-spec-v3.md) for the target design and detailed roadmap.

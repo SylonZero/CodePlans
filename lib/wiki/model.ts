@@ -67,6 +67,8 @@ export type WikiDocument = {
   placeholder?: boolean
   /** Capabilities only: what built it, oldest first. */
   deliveries?: WikiDelivery[]
+  /** Capabilities only: when a check against the code last confirmed it, and the commit read. */
+  verified?: { at: string; commit?: string }
   associations: WikiAssociation[]
   related: string[]
   editUrl: string

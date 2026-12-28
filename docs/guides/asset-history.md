@@ -95,4 +95,30 @@ Decisions appear in History under **Record**.
 
 A delivery's release follows its plan, so attaching the plan to a release later
 fills it in. A separate section compares current spec versions with versions
-confirmed by delivery. A guided check of the record against the code is planned.
+confirmed by delivery.
+
+### Checking the record against the code
+
+Text goes out of date when nobody updates it. In a checkout of the asset's
+repository, ask your agent to run `/codeplans-check-record`. It reads the code
+on the default branch and proposes one of these for each core feature:
+
+| Proposal | Meaning |
+|---|---|
+| Still true | The code does what the text says |
+| Updates the description | The asset still does it, but the text is wrong |
+| Removes | The asset no longer does it. It moves to **Previously** when you accept |
+
+It also proposes core features the record is missing, and matches delivered
+items to them. For an asset with an empty record it drafts about 5 to 10. When
+the code doesn't do what a delivered spec promises, it files a work item
+instead, because the record only holds what is true now.
+
+Each proposal names the files and commit that were read. **Confirm all** accepts
+the "still true" ones together; the rest you decide one at a time. Accepting any
+of them sets the date shown as **Checked**, here and on the feature's
+[Wiki](product-wiki.md) page. Open a core feature to see the commit, and
+whether it changed since.
+
+Running the check again on the same code files nothing new, so it is safe to
+repeat. CodePlans doesn't read your repository itself; the agent does.
