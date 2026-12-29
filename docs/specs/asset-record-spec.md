@@ -1,17 +1,15 @@
 # Asset Record & Round-Trip Engineering — Design Spec
 
-> **Status: PROPOSED** (2026-08). The follow-on signposted in
-> `releases-and-asset-history-spec.md` §11, all four phases of which are now
-> shipped. Continues the v0.4.x line. Companion to `design-spec-v3.md`; reuses the
-> existing data layer, access model, and MCP conventions unchanged.
-
-> **Update (2026-12):** the single receipt in §5.1 is now a list of deliveries
-> (`asset_capability_deliveries`), so later work can improve a capability. See
-> `docs/app-spec.md` for the current schema. Proposals and the check against the
-> code (Phase B) are built too: see `docs/guides/asset-history.md` and the
-> `codeplans-check-record` skill, which replaces the planned reconcile guide.
-> Tool names differ from §7: `propose_record_changes` and
-> `decide_record_proposals`.
+> **Status: PHASES A AND B SHIPPED** (`v0.4.4`, then `v0.7.25`–`v0.7.28`);
+> **publishing releases to GitHub (Phase C) is still planned.** This is the
+> original design. Where it differs from the app, the app is right: see
+> [Asset history and record](../guides/asset-history.md#history-and-record).
+>
+> - The single receipt in §5.1 is a list of deliveries
+>   (`asset_capability_deliveries`), so later work can improve a capability.
+> - Tools are named `propose_record_changes` and `decide_record_proposals`, not
+>   as in §7.
+> - The `/codeplans-check-record` skill replaces the planned reconcile guide.
 
 ---
 

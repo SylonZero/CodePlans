@@ -1,212 +1,161 @@
-The SQL statements for the current database in Supabase are below:
+# Database reference
 
-```SQL
--- WARNING: This schema is for context only and is not meant to be run.
--- Table order and constraints may not be valid for execution.
+Every table in the current schema, grouped by what it is for. The same schema
+exists twice: [`schema.sqlite.ts`](../../lib/db/schema.sqlite.ts) and
+[`schema.pg.ts`](../../lib/db/schema.pg.ts), with matching migrations under
+`lib/db/migrations/`. Those files are the source of truth for columns, types
+and indexes. A test fails when a table is missing from this page.
 
-CREATE TABLE public.account_conversions (
-  id uuid NOT NULL DEFAULT uuid_generate_v4(),
-  user_id uuid NOT NULL,
-  organization_id uuid,
-  conversion_type text NOT NULL CHECK (conversion_type = ANY (ARRAY['individual_to_team'::text, 'team_to_individual'::text, 'plan_upgrade'::text, 'plan_downgrade'::text])),
-  from_plan text,
-  to_plan text,
-  metadata jsonb DEFAULT '{}'::jsonb,
-  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  CONSTRAINT account_conversions_pkey PRIMARY KEY (id),
-  CONSTRAINT account_conversions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id),
-  CONSTRAINT account_conversions_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES public.organizations(id)
-);
-CREATE TABLE public.asset_dependencies (
-  id uuid NOT NULL DEFAULT uuid_generate_v4(),
-  source_asset_id uuid NOT NULL,
-  target_asset_id uuid NOT NULL,
-  dependency_type text NOT NULL DEFAULT 'depends_on'::text CHECK (dependency_type = ANY (ARRAY['depends_on'::text, 'integrates_with'::text, 'aggregates'::text])),
-  description text,
-  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  CONSTRAINT asset_dependencies_pkey PRIMARY KEY (id),
-  CONSTRAINT asset_dependencies_source_asset_id_fkey FOREIGN KEY (source_asset_id) REFERENCES public.assets(id),
-  CONSTRAINT asset_dependencies_target_asset_id_fkey FOREIGN KEY (target_asset_id) REFERENCES public.assets(id)
-);
-CREATE TABLE public.assets (
-  id uuid NOT NULL DEFAULT uuid_generate_v4(),
-  name text NOT NULL,
-  description text,
-  type text NOT NULL CHECK (type = ANY (ARRAY['app'::text, 'service'::text, 'library'::text, 'datastore'::text, 'platform'::text])),
-  product_id uuid NOT NULL,
-  metadata jsonb DEFAULT '{}'::jsonb,
-  repository_url text,
-  documentation_url text,
-  status text DEFAULT 'active'::text CHECK (status = ANY (ARRAY['active'::text, 'deprecated'::text, 'planned'::text])),
-  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  CONSTRAINT assets_pkey PRIMARY KEY (id),
-  CONSTRAINT assets_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id)
-);
-CREATE TABLE public.code_plans (
-  id uuid NOT NULL DEFAULT uuid_generate_v4(),
-  title text NOT NULL,
-  description text NOT NULL,
-  type text NOT NULL DEFAULT 'feature'::text CHECK (type = ANY (ARRAY['feature'::text, 'enhancement'::text, 'bugfix'::text])),
-  status text NOT NULL DEFAULT 'draft'::text CHECK (status = ANY (ARRAY['active'::text, 'completed'::text, 'draft'::text, 'closed'::text])),
-  product_id uuid NOT NULL,
-  due_date timestamp with time zone,
-  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  target_assets ARRAY DEFAULT '{}'::uuid[],
-  owner_id uuid NOT NULL,
-  CONSTRAINT code_plans_pkey PRIMARY KEY (id),
-  CONSTRAINT code_plans_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES public.users(id),
-  CONSTRAINT code_plans_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id)
-);
-CREATE TABLE public.invitation_tokens (
-  id uuid NOT NULL DEFAULT uuid_generate_v4(),
-  invitation_id uuid NOT NULL,
-  token_hash text NOT NULL,
-  used_at timestamp with time zone,
-  ip_address inet,
-  user_agent text,
-  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  CONSTRAINT invitation_tokens_pkey PRIMARY KEY (id),
-  CONSTRAINT invitation_tokens_invitation_id_fkey FOREIGN KEY (invitation_id) REFERENCES public.invitations(id)
-);
-CREATE TABLE public.invitations (
-  id uuid NOT NULL DEFAULT uuid_generate_v4(),
-  email text NOT NULL,
-  invitation_type text NOT NULL CHECK (invitation_type = ANY (ARRAY['organization'::text, 'product'::text])),
-  target_id uuid NOT NULL,
-  role text NOT NULL,
-  token text NOT NULL UNIQUE,
-  invited_by uuid NOT NULL,
-  expires_at timestamp with time zone NOT NULL,
-  accepted_at timestamp with time zone,
-  rejected_at timestamp with time zone,
-  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  invitation_message text,
-  reminder_sent_at timestamp with time zone,
-  reminder_count integer DEFAULT 0,
-  CONSTRAINT invitations_pkey PRIMARY KEY (id),
-  CONSTRAINT invitations_invited_by_fkey FOREIGN KEY (invited_by) REFERENCES public.users(id)
-);
-CREATE TABLE public.organization_members (
-  id uuid NOT NULL DEFAULT uuid_generate_v4(),
-  organization_id uuid NOT NULL,
-  user_id uuid NOT NULL,
-  role text NOT NULL DEFAULT 'member'::text CHECK (role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text])),
-  invited_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  joined_at timestamp with time zone,
-  invited_by uuid,
-  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  CONSTRAINT organization_members_pkey PRIMARY KEY (id),
-  CONSTRAINT organization_members_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES public.organizations(id),
-  CONSTRAINT organization_members_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id),
-  CONSTRAINT organization_members_invited_by_fkey FOREIGN KEY (invited_by) REFERENCES public.users(id)
-);
-CREATE TABLE public.organization_settings (
-  id uuid NOT NULL DEFAULT uuid_generate_v4(),
-  organization_id uuid NOT NULL UNIQUE,
-  allow_member_invites boolean DEFAULT true,
-  require_email_verification boolean DEFAULT true,
-  allowed_domains ARRAY,
-  max_members integer DEFAULT '-1'::integer,
-  settings jsonb DEFAULT '{}'::jsonb,
-  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  CONSTRAINT organization_settings_pkey PRIMARY KEY (id),
-  CONSTRAINT organization_settings_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES public.organizations(id)
-);
-CREATE TABLE public.organizations (
-  id uuid NOT NULL DEFAULT uuid_generate_v4(),
-  name text NOT NULL,
-  slug text NOT NULL UNIQUE,
-  description text,
-  avatar_url text,
-  plan_tier text NOT NULL DEFAULT 'free'::text CHECK (plan_tier = ANY (ARRAY['free'::text, 'pro'::text, 'team'::text])),
-  billing_email text,
-  stripe_customer_id text UNIQUE,
-  stripe_subscription_id text UNIQUE,
-  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  CONSTRAINT organizations_pkey PRIMARY KEY (id)
-);
-CREATE TABLE public.product_members (
-  id uuid NOT NULL DEFAULT uuid_generate_v4(),
-  product_id uuid NOT NULL,
-  user_id uuid NOT NULL,
-  role text NOT NULL DEFAULT 'viewer'::text CHECK (role = ANY (ARRAY['owner'::text, 'editor'::text, 'viewer'::text])),
-  invited_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  joined_at timestamp with time zone,
-  invited_by uuid,
-  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  CONSTRAINT product_members_pkey PRIMARY KEY (id),
-  CONSTRAINT product_members_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id),
-  CONSTRAINT product_members_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id),
-  CONSTRAINT product_members_invited_by_fkey FOREIGN KEY (invited_by) REFERENCES public.users(id)
-);
-CREATE TABLE public.products (
-  id uuid NOT NULL DEFAULT uuid_generate_v4(),
-  name text NOT NULL,
-  description text NOT NULL,
-  color text NOT NULL DEFAULT 'blue'::text CHECK (color = ANY (ARRAY['blue'::text, 'green'::text, 'purple'::text, 'red'::text, 'yellow'::text, 'orange'::text, 'pink'::text, 'gray'::text])),
-  owner_id uuid NOT NULL,
-  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  organization_id uuid,
-  CONSTRAINT products_pkey PRIMARY KEY (id),
-  CONSTRAINT products_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES public.users(id),
-  CONSTRAINT products_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES public.organizations(id)
-);
-CREATE TABLE public.subscriptions (
-  id uuid NOT NULL DEFAULT uuid_generate_v4(),
-  user_id uuid NOT NULL,
-  plan_tier text NOT NULL DEFAULT 'free'::text CHECK (plan_tier = ANY (ARRAY['free'::text, 'pro'::text, 'enterprise'::text])),
-  stripe_customer_id text UNIQUE,
-  stripe_subscription_id text UNIQUE,
-  renewal_date timestamp with time zone,
-  active boolean NOT NULL DEFAULT true,
-  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  organization_id uuid,
-  billing_type text DEFAULT 'individual'::text CHECK (billing_type = ANY (ARRAY['individual'::text, 'organization'::text])),
-  CONSTRAINT subscriptions_pkey PRIMARY KEY (id),
-  CONSTRAINT subscriptions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id),
-  CONSTRAINT subscriptions_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES public.organizations(id)
-);
-CREATE TABLE public.tasks (
-  id uuid NOT NULL DEFAULT uuid_generate_v4(),
-  title text NOT NULL,
-  description text NOT NULL,
-  asset_type text NOT NULL DEFAULT 'ui'::text CHECK (asset_type = ANY (ARRAY['ui'::text, 'backend'::text, 'database'::text, 'api'::text, 'infrastructure'::text, 'testing'::text, 'documentation'::text])),
-  status text NOT NULL DEFAULT 'todo'::text CHECK (status = ANY (ARRAY['todo'::text, 'in-progress'::text, 'review'::text, 'done'::text])),
-  assignee text,
-  estimated_hours integer,
-  code_plan_id uuid NOT NULL,
-  completed_at timestamp with time zone,
-  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  asset_id uuid,
-  CONSTRAINT tasks_pkey PRIMARY KEY (id),
-  CONSTRAINT tasks_asset_id_fkey FOREIGN KEY (asset_id) REFERENCES public.assets(id),
-  CONSTRAINT tasks_code_plan_id_fkey FOREIGN KEY (code_plan_id) REFERENCES public.code_plans(id)
-);
-CREATE TABLE public.users (
-  id uuid NOT NULL,
-  name text,
-  avatar_url text,
-  billing_status text DEFAULT 'free'::text CHECK (billing_status = ANY (ARRAY['free'::text, 'pro'::text, 'enterprise'::text])),
-  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
-  is_beta_tester boolean DEFAULT false,
-  is_alpha_tester boolean DEFAULT false,
-  feature_flags jsonb DEFAULT '{}'::jsonb,
-  primary_organization_id uuid,
-  account_type text DEFAULT 'individual'::text CHECK (account_type = ANY (ARRAY['individual'::text, 'organization'::text])),
-  email text,
-  CONSTRAINT users_pkey PRIMARY KEY (id),
-  CONSTRAINT users_id_fkey FOREIGN KEY (id) REFERENCES auth.users(id),
-  CONSTRAINT users_primary_organization_id_fkey FOREIGN KEY (primary_organization_id) REFERENCES public.organizations(id)
-);
+Three conventions run through all of it:
+
+- **Ids are UUIDs**, stored as text on SQLite and as `uuid` on Postgres.
+- **Attribution.** Most tables that people edit have `created_by_id`,
+  `created_by_kind`, `updated_by_id` and `updated_by_kind`. The kind says
+  whether a person or an agent made the change.
+- **Provenance.** `work_items`, `code_plans`, `tasks` and `releases` carry
+  `source`, `connection_id`, `external_id`, `external_key`, `external_url`,
+  `external_data`, `external_deleted` and `synced_at`. They say which rows
+  mirror an outside tracker, and which connection owns them.
+
+## Products and assets
+
+```mermaid
+erDiagram
+  organizations ||--o{ organization_members : has
+  users ||--o{ organization_members : joins
+  organizations ||--o{ products : owns
+  products ||--o{ assets : contains
+  products ||--o{ product_members : "eng managers, architects"
+  products ||--o{ product_access_grants : "restricted to"
+  assets ||--o{ asset_owners : "code owners"
+  assets ||--o{ asset_dependencies : "relies on"
 ```
+
+| Table | What it holds |
+|---|---|
+| `users` | Accounts: email, name, password hash, and a session version that signs out other devices when the password changes |
+| `organizations` | The workspace |
+| `organization_members` | Who belongs to a workspace, with the role that decides what they may do: owner, admin, editor or viewer |
+| `products` | A planning boundary with a name, slug, description and tags. Archived rather than deleted. `access_restricted` limits it to selected members |
+| `product_access_grants` | The selected members of a restricted product |
+| `product_members` | Responsibilities on a product: engineering manager, architect (optionally for one area) and contributor. They route reviews and notifications and never grant permission |
+| `assets` | Apps, services, libraries, datastores and platforms: layer, health, debt score, repository and path. Archived rather than deleted |
+| `asset_owners` | Code owners of an asset |
+| `asset_dependencies` | One asset depends on, integrates with or aggregates another |
+
+## Work and delivery
+
+```mermaid
+erDiagram
+  products ||--o{ work_items : wants
+  assets |o--o{ work_items : about
+  work_items ||--o{ tasks : "broken into"
+  code_plans ||--o{ tasks : "own steps"
+  work_items ||--o{ work_item_code_plans : "delivered by"
+  code_plans ||--o{ work_item_code_plans : delivers
+  code_plans ||--o{ code_plan_assets : changes
+  assets ||--o{ code_plan_assets : "changed by"
+  releases |o--o{ code_plans : ships
+  releases ||--o{ release_assets : versions
+  assets ||--o{ release_assets : "stamped in"
+```
+
+| Table | What it holds |
+|---|---|
+| `work_items` | Features, enhancements, bugs, UX issues and tech debt: status, severity, area, owner. Outside reports also carry a triage state and decision |
+| `tasks` | The steps to build something, in order. Each belongs to one work item or to one code plan, never both |
+| `code_plans` | A coordinated change with a type, status, dates, owner and `revision`. `release_id` puts it in at most one release |
+| `work_item_code_plans` | Which plans deliver which work items |
+| `code_plan_assets` | The assets a plan changes, with branch, pull request and its status for each |
+| `releases` | What ships together. A person marks it shipped |
+| `release_assets` | The version a release takes each asset to |
+
+## Specs
+
+```mermaid
+erDiagram
+  products ||--o{ specs : owns
+  specs ||--o{ spec_revisions : "every version"
+  specs ||--o{ spec_links : "applies to"
+  specs ||--o{ spec_events : "history on assets"
+  specs |o--o| specs : supersedes
+```
+
+| Table | What it holds |
+|---|---|
+| `specs` | The current text of a design document, with type, area, status and version |
+| `spec_revisions` | The full text of every version, written when the version is created |
+| `spec_links` | The assets, work items and code plans a spec applies to. For a plan, whether it creates, revises or references the spec |
+| `spec_events` | What an asset's history shows about its specs. Kept when a spec is unlinked |
+
+## Asset record
+
+What an asset does today, what built it, and proposed changes to that.
+
+```mermaid
+erDiagram
+  assets ||--o{ asset_capabilities : does
+  asset_capabilities ||--o{ asset_capability_deliveries : "built by"
+  work_items |o--o{ asset_capability_deliveries : delivered
+  code_plans |o--o{ asset_capability_deliveries : through
+  specs |o--o{ asset_capability_deliveries : "at a version"
+  assets ||--o{ record_proposals : "waiting or decided"
+  record_proposals ||--o{ record_proposal_items : about
+  assets ||--o{ asset_design_log : "design notes"
+```
+
+| Table | What it holds |
+|---|---|
+| `asset_capabilities` | Core features: title, description, area, when they were last checked against the code and at which commit. Removed ones are kept and marked |
+| `asset_capability_deliveries` | What introduced or improved a core feature, one row per delivered work item, with the plan and the spec version. The release is read through the plan |
+| `record_proposals` | A change to the record that waits for a person or has been decided, with its evidence, who proposed it and who decided |
+| `record_proposal_items` | The delivered work items behind a proposal |
+| `asset_design_log` | Design notes: what a change meant for the asset, by a person or an agent |
+
+## Reviews and discussion
+
+```mermaid
+erDiagram
+  reviews ||--o{ review_participants : asks
+  reviews ||--o{ review_decisions : records
+  reviews ||--o{ review_deferrals : "put off by"
+  reviews |o--o{ comments : collects
+  comments ||--o{ comment_mentions : mentions
+  comments |o--o{ comments : replies
+```
+
+| Table | What it holds |
+|---|---|
+| `reviews` | A request to approve one version of a spec or plan, and where it stands |
+| `review_participants` | Each reviewer, why they were asked, and their current decision |
+| `review_decisions` | Every decision as it was recorded, including replaced ones, and whether it came through an agent |
+| `review_deferrals` | A person's "not now" for a review, until a time or until the content changes |
+| `comments` | Threads on specs, plans, work items, releases and assets. They can point at a passage and note the version it was in |
+| `comment_mentions` | Who a comment mentions |
+
+Reviews and comments name their subject by type and id, so those links are not
+foreign keys. The code checks them.
+
+## Notifications
+
+| Table | What it holds |
+|---|---|
+| `notifications` | One row per person per event: read, done or snoozed |
+| `notification_channels` | A workspace's email and Slack connections. Secrets are encrypted |
+| `notification_rules` | Which events an admin turned on, and where they go. No row means the default |
+| `notification_preferences` | A person's email opt-outs |
+| `notification_mutes` | Products and assets a person has muted |
+| `notification_deliveries` | Outgoing email and Slack messages, with retries |
+
+## Settings, access and activity
+
+| Table | What it holds |
+|---|---|
+| `org_settings` | Workspace defaults for the review workflow and for decisions made through agents |
+| `product_settings` | A product's own choice for the same settings. Empty means the workspace default |
+| `integrations` | Connections to outside trackers: provider, encrypted token or environment variable name, and last sync |
+| `api_keys` | Keys for the MCP server and the CLI. Only a hash is stored, with the scope: read, review, author or write |
+| `sync_log` | Every change people, agents and syncs make. It feeds the activity feed |
+| `email_verification_tokens` | Pending email changes and invitations |
+| `password_reset_tokens` | Password reset links. Only a hash is stored |
+| `ended_sessions` | Sessions signed out before they expired |

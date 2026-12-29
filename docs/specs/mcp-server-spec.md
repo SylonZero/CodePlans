@@ -1,11 +1,9 @@
 # MCP Server Interface — Design (v0.3.1)
 
-> **Status: SHIPPED in v0.3.1; management tools added in v0.3.2; release & asset-history
-> tools added with releases-and-asset-history Phase C, `get_asset_record` /
-> `graduate_work_item` from asset-record Phase A, and `move_asset` + asset
-> `layer` params from layers-and-boundaries** (42 tools; plans and work items carry ownerEmail:
-> products, assets, dependencies, plan lifecycle/targets, full work-item edit). Companion to
-> `design-spec-v3.md`; reuses its data layer and access model unchanged.
+> **Status: SHIPPED** (`v0.3.1`), and extended in most releases since. This is
+> the original design. The [AI agents guide](../guides/ai-agents.md) lists every
+> current tool, the key scopes and the voice endpoint. Companion to
+> `design-spec-v3.md`.
 >
 > **Client support expanded:** the Settings → API Keys page now shows connection
 > snippets for Codex CLI, GitHub Copilot (CLI + VS Code), and Antigravity, alongside Claude

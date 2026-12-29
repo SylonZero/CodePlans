@@ -6,15 +6,15 @@ Replace the single `specUrl` string field on `code_plans` and `work_items` with 
 
 ## Source / Context
 
-Surveyed live MindStaq production data via the CodePlans MCP server (list_code_plans, get_asset_history, get_asset_record against the MindStaq product, 2eabf76f-5a3b-45fc-8501-c02544417ea1):
+> **Status: SHIPPED** (`v0.4.7`). See [Native specs](../guides/using-specs.md) for how it works now.
 
-- **~32 code plans carry a `specUrl`**, each a raw string pointing at a GitLab blob on a specific branch (`sai/feat/...`, `develop`, `main`). No versioning, no back-link from asset to spec, no queryability.
-- **At least 2 of those URLs are malformed** — e.g. `.../streamcloud/StreamServer/docs/specs/password-reset-workspace-routing-v1.md`, missing the GitLab `-/blob/<branch>/` path segment entirely. Dead links sitting in production data today.
-- **Several plans have the entire spec pasted into the plan `description` field** instead of linked at all (e.g. "Password Reset Workspace Routing Fix v1", "Update AI credit limits for a workspace's users when its subscription plan changes") — thousands of words duplicated by hand because linking to a git blob isn't a good enough reading experience inside CodePlans.
-- **One plan ("Meetings Library & App: Migrate to Company-DB Backend") carries a prepended `CORRECTION` note** admitting the original assessment was done against the wrong branch state — a live example of spec drift causing a real planning mistake.
-- **One spec URL is reused verbatim across two separate plans** ("Meetings: Company-DB-Native Design for Multi-Project Support" and "Program, Team, and General workspace-scoped meetings") with no structural relationship between them — CodePlans has no way to know these two plans share a spec.
-- **Morpheus App's asset record shows `capabilities: []`** despite ~20 completed plans against it, because 11 resolved feature/enhancement work items sit ungraduated in `candidates` — and even once graduated, lineage stops at work item → plan → release, never reaching back to *why* (the spec).
-- **CodePlans' own product has 0 code plans and 2 unspecced assets**, despite the GitHub repo linking real specs under `docs/specs/*.md` for every recent release (`asset-atlas-spec.md`, `layers-and-boundaries-spec.md`, `asset-record-spec.md`). Not dogfooding this yet.
+What using spec URLs in a real workspace showed:
+
+- A raw URL has no version, no link back from the asset, and can't be searched.
+- Some URLs were malformed, and nobody noticed until they clicked.
+- Whole specs were pasted into plan descriptions, because reading a linked file was a worse experience.
+- Two plans could share a spec without CodePlans knowing it.
+- A plan's lineage stopped at work item, plan and release, and never reached the reason for the work.
 
 ## Approach
 

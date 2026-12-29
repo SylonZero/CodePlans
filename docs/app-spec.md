@@ -1,17 +1,14 @@
 ## CodePlans App Spec
 
-> **Status:** current implemented state at **v0.5.0** (2026-09), including
-> Native Specs (**v0.4.7**) and the Product Wiki (**v0.5.0**). Behavior and
-> upgrade steps are documented in [the specs guide](guides/using-specs.md)
-> and [the wiki guide](guides/product-wiki.md). For the target
-> design and rationale, see `docs/specs/design-spec-v3.md` (all phases shipped),
-> `docs/specs/releases-and-asset-history-spec.md` (Phases A–D shipped), and
-> `docs/specs/asset-record-spec.md` (Phase A shipped; Phases B–C are the next
-> tranche, with no assigned release version).
+> **Status:** how the app works as of **v0.7.30** (2026-12). For how to use
+> each part, see the [guides](guides/). For every table, see the
+> [database reference](db-diagrams/database-schemas-current.md). The reasoning
+> behind the design is in [design-spec-v3](specs/design-spec-v3.md) and the
+> other files in `docs/specs/`.
 
 ### Overview
 
-CodePlans is a **code change coordination tool** for engineering teams. It organizes work around the hierarchy **Products → Assets → Code Plans → Tasks**, with **Work Items** (features, bugs, UX issues, tech debt) as the demand side linked many-to-many to code plans, per-asset **branch/PR tracking** on plans, **releases** grouping the plans that ship together (with per-asset version stamps and derived release notes), a per-asset **history timeline and design log**, a per-asset **record** (capabilities register graduated from delivered work), a top-level **Asset Atlas** (live system map with health/debt/activity lenses, plus grid/table views), **asset dependencies** with impact analysis, pull-only **integrations** that mirror external tracker items into work items, and native versioned **specs** linked to assets, work items, and plans, and a 49-tool **MCP server** for AI coding agents. Users track technical debt, coordinate architectural changes, and measure team velocity. Deployed at `codeplans.ai`. Stack: Next.js 16 (App Router), Drizzle ORM, pluggable auth/DB (SQLite local / Supabase+Postgres cloud).
+CodePlans is a **code change coordination tool** for engineering teams. It organizes work around the hierarchy **Products → Assets → Code Plans → Tasks**, with **Work Items** (features, bugs, UX issues, tech debt) as the demand side linked many-to-many to code plans, per-asset **branch/PR tracking** on plans, **releases** grouping the plans that ship together (with per-asset version stamps and derived release notes), a per-asset **history timeline and design log**, a per-asset **record** (what the asset does today, as core features with the deliveries that built them), a top-level **Asset Atlas** (live system map with health/debt/activity lenses, plus grid/table views), **asset dependencies** with impact analysis, **integrations** that mirror external tracker items into work items, native versioned **specs** linked to assets, work items, and plans, **reviews and comments** pinned to a version, **My Work** and notifications, a **Product Wiki**, and an **MCP server** and **command-line tool** for coding agents and scripts. Users track technical debt, coordinate architectural changes, and measure team velocity. Stack: Next.js 16 (App Router), Drizzle ORM on SQLite or Postgres, Auth.js.
 
 ---
 
@@ -121,8 +118,9 @@ delivery: state from plans linked `creates`/`revises`, version from these rows.
 link/unlink operations. Updates increment the version, with an optional
 `expectedVersion` check to reject stale edits. Supersession creates a new v1
 draft with the old associations, marks the old document read-only, and keeps
-its delivery receipts intact. V1 stores only the current body; historical body
-diffs are outside scope.
+its delivery receipts intact. Only a change to the title or body makes a new
+version; status, type and area change in place. `spec_revisions` keeps the full
+text of every version, for reading and comparing.
 
 Legacy `code_plans.specUrl` and `work_items.specUrl` remain readable citations;
 native forms and MCP no longer write them. `scripts/migrate-specs.ts` imports
@@ -177,7 +175,7 @@ and never overwrites later native content on reruns. See the
 | `code_plan_assets` | Source of truth for plan targets; per-asset `branch`, `prUrl`, `prStatus` (none/draft/open/merged/closed), `notes` (unique plan+asset) |
 | `integrations` | Org-scoped connections: `provider`, credential = `token_encrypted` (AES-256-GCM, key from AUTH_SECRET — preferred) or `authRef` env-var name, `config` (repo, target productId, status/type maps), `status`, `lastSyncAt`, `lastError` |
 | `sync_log` | Item-level events (native mutations + sync runs); drives the activity feed |
-| `api_keys` | MCP access: per-user hashed `cpk_` tokens (`keyHash` sha256, `keyPrefix` for display, `scope` read/write, soft revoke) |
+| `api_keys` | MCP access: per-user hashed `cpk_` tokens (`keyHash` sha256, `keyPrefix` for display, `scope` read/review/author/write, soft revoke) |
 
 Provenance columns (`source` default `native`, `connectionId`, `externalId/Key/Url`, `externalData`, `externalDeleted`, `syncedAt`) exist on `work_items`, `code_plans`, `tasks`, and `releases`, with a unique index on `(connection_id, external_id)`.
 
@@ -252,11 +250,32 @@ How sync keeps provenance straight:
 - A boot hook (`instrumentation.ts` → `lib/db/bootstrap.ts`) creates the workspace org from the first user and adopts org-less products; signup auto-joins new users as editors.
 - Mirrored work items (`source ≠ native`): mirrored fields (title/description/status/tags) are rejected by the mutation layer — only native annotations (asset, area, severity) are locally editable.
 
-**Mutation ownership checks:**
-- `updateProduct`: requires the product's creator or an org owner/admin (`canEditProduct`)
-- `deleteProduct`: requires `creatorId = userId`
-- `deleteCodePlan`: requires `creatorId = userId`
-- `updateAsset` / `deleteAsset` / `updateCodePlan` / `updateTask` / `createTask`: **no ownership check** — any authenticated user can mutate
+**Writing** (`lib/db/authz.ts`). Server actions and MCP tools check before they
+call the mutation layer:
+
+| To do this | You need |
+|---|---|
+| Change work inside a product: assets, work items, plans, tasks, specs, releases, record | Owner, admin or editor in the workspace, and access to the product (`assertCanWrite`). Archived products are read-only |
+| Create a product | Editor or above |
+| Edit a product's name, description or tags | Owner or admin, or its creator (`canEditProduct`) |
+| Archive or restore a product, or delete a plan or release | Owner or admin, or its creator |
+| Delete a work item | Owner or admin, or its creator, reporter or owner |
+| Delete a task | Owner or admin, or its creator or assignee |
+| Archive or restore an asset | Owner or admin, or its creator or code owner |
+| Change an asset's code owners | Owner or admin, or the product's engineering manager |
+| Manage members, integrations and workspace settings | Owner or admin (`isOrgAdmin`) |
+
+Viewers can read, but not change anything. Something you can't open is
+reported as not found.
+
+**Responsibilities** (engineering manager, architect, code owner) decide who
+reviews and who is told. They don't grant permission, apart from code owners
+above.
+
+**API keys** act as the person who made them, within a scope: `read`, `review`
+(decide reviews and comment), `author` (create and edit, never delete, activate,
+ship or approve) or `write`. `lib/mcp/tool-scopes.ts` says which tools each
+scope may call.
 
 **Team members:** Only members with `joinedAt IS NOT NULL` are treated as active. Pending invites are invisible in the team list and memberCount.
 
@@ -296,38 +315,41 @@ How sync keeps provenance straight:
 
 ### Mutation API
 
+These functions trust their caller. Under "Auth check", *caller* means the server
+action or MCP tool checks first, as described under Access Control Rules.
+
 | Function | Auth check | Notes |
 |---|---|---|
-| `createProduct(data, userId)` | none | Returns full product row |
+| `createProduct(data, userId)` | caller | Returns full product row |
 | `updateProduct(id, data, userId)` | creator or org owner/admin | Returns null if not found/unauthorized |
-| `deleteProduct(id, userId)` | creatorId = userId | Returns `{ id }` or null |
-| `createAsset(data)` | none | Default health=healthy, status=active |
-| `updateAsset(id, data)` | none | Bumps `updatedAt` |
-| `deleteAsset(id)` | none | Returns `{ id }` or null |
-| `createCodePlan(data, userId)` | none | Forces `status='draft'` |
-| `updateCodePlan(id, data)` | none | Bumps `updatedAt` |
-| `deleteCodePlan(id, userId)` | creatorId = userId | Returns `{ id }` or null |
-| `createTask(data)` | none | Needs exactly one of `codePlanId`, `workItemId`; default status=not_started; goes to the end of its owner's list, or after `afterTaskId` (null: first) |
-| `planWorkItem(workItemId, tasks, actor)` | none | Adds an ordered list of tasks to a work item in one step; a title the item already has is skipped, so a re-run adds nothing twice |
-| `updateTask(id, data)` | none | Bumps `updatedAt`. Starting the first task of a native open or planned work item moves the item to in_progress; finishing the last one never resolves it |
-| `updateTaskStatus(id, status)` | none | Narrow update, bumps `updatedAt` |
-| `deleteTask(id)` | none | Returns `{ id }` or null |
-| `moveTask(id, owner)` | none | Gives the task another owner (plan or work item), at the end of its list; mirrored tasks stay on a plan |
-| `moveTaskAfter(id, afterTaskId)` | none | Reorders within the owner (null: first); leaves `updatedAt` alone |
-| `reorderTasks(owner, taskIds)` | none | Sets the owner's task order; unlisted tasks follow |
-| `createRelease(data, userId)` | none | Forces `status='planned'` |
-| `updateRelease(id, data)` | none | Status → `shipped` sets `shippedAt`; any other status clears it |
-| `deleteRelease(id)` | none | Plans are detached (FK set null), never deleted |
-| `attachPlanToRelease` / `detachPlanFromRelease` | none | Sets/clears `code_plans.releaseId` |
-| `setReleaseAsset(releaseId, assetId, data?)` | none | Upserts the per-asset version stamp |
-| `removeReleaseAsset(releaseId, assetId)` | none | Returns `{ id }` or null |
-| `createDesignNote(data)` / `updateDesignNote` / `deleteDesignNote` | none | `authorKind` defaults `user`; MCP sets `agent`; creation can atomically revise a spec using `revisesSpecId`, `revisedSpecBody`, and optional `expectedSpecVersion` |
-| `graduateWorkItem(workItemId, sourceSpecId?, actor?, { sourceSpecVersion, capabilityId, summary }?)` | none | Validates resolved + feature/enhancement + has asset; idempotent per work item; creates a capability with an `introduced` delivery, or with `capabilityId` adds an `improved` one to an active capability on the same asset; names the linked plan completed last (else an active or draft one, never a cancelled one); pins the linked spec version (explicit choice required for multiple specs); retries preserve the original receipt |
+| `archiveProduct(id)` / `restoreProduct(id)` | caller | Reversible; nothing under the product is touched |
+| `createAsset(data)` | caller | Default health=healthy, status=active |
+| `updateAsset(id, data)` | caller | Bumps `updatedAt` |
+| `archiveAsset(id, reason?)` / `restoreAsset(id)` | caller | Reversible; plans, history and the record keep their references |
+| `createCodePlan(data, userId)` | caller | Forces `status='draft'` |
+| `updateCodePlan(id, data)` | caller | Bumps `updatedAt` |
+| `deleteCodePlan(id, actorId)` | caller | Returns `{ id }` or null |
+| `createTask(data)` | caller | Needs exactly one of `codePlanId`, `workItemId`; default status=not_started; goes to the end of its owner's list, or after `afterTaskId` (null: first) |
+| `planWorkItem(workItemId, tasks, actor)` | caller | Adds an ordered list of tasks to a work item in one step; a title the item already has is skipped, so a re-run adds nothing twice |
+| `updateTask(id, data)` | caller | Bumps `updatedAt`. Starting the first task of a native open or planned work item moves the item to in_progress; finishing the last one never resolves it |
+| `updateTaskStatus(id, status)` | caller | Narrow update, bumps `updatedAt` |
+| `deleteTask(id)` | caller | Returns `{ id }` or null |
+| `moveTask(id, owner)` | caller | Gives the task another owner (plan or work item), at the end of its list; mirrored tasks stay on a plan |
+| `moveTaskAfter(id, afterTaskId)` | caller | Reorders within the owner (null: first); leaves `updatedAt` alone |
+| `reorderTasks(owner, taskIds)` | caller | Sets the owner's task order; unlisted tasks follow |
+| `createRelease(data, userId)` | caller | Forces `status='planned'` |
+| `updateRelease(id, data)` | caller | Status → `shipped` sets `shippedAt`; any other status clears it |
+| `deleteRelease(id)` | caller | Plans are detached (FK set null), never deleted |
+| `attachPlanToRelease` / `detachPlanFromRelease` | caller | Sets/clears `code_plans.releaseId` |
+| `setReleaseAsset(releaseId, assetId, data?)` | caller | Upserts the per-asset version stamp |
+| `removeReleaseAsset(releaseId, assetId)` | caller | Returns `{ id }` or null |
+| `createDesignNote(data)` / `updateDesignNote` / `deleteDesignNote` | caller | `authorKind` defaults `user`; MCP sets `agent`; creation can atomically revise a spec using `revisesSpecId`, `revisedSpecBody`, and optional `expectedSpecVersion` |
+| `graduateWorkItem(workItemId, sourceSpecId?, actor?, { sourceSpecVersion, capabilityId, summary }?)` | caller | Validates resolved + feature/enhancement + has asset; idempotent per work item; creates a capability with an `introduced` delivery, or with `capabilityId` adds an `improved` one to an active capability on the same asset; names the linked plan completed last (else an active or draft one, never a cancelled one); pins the linked spec version (explicit choice required for multiple specs); retries preserve the original receipt |
 | `moveAsset(assetId, targetProductId)` | at caller layer (both products) | (v0.4.6) Blocked while specs on the asset or its work items would cross product boundaries, or while draft/active plans target the asset (returns `blockingPlans`); work items follow the asset; history (stamps, completed-plan links, capabilities, design log) untouched; no-op if already there |
 | `proposeRecordChanges` / `recordDecidedChanges` / `decideRecordProposals` | asset access at caller layer | (`lib/db/record-proposals.ts`) File proposals, apply a person's direct choices, and accept or reject proposals. Per-change results; a repeat is recognised, and accepting a proposal whose capability changed since returns `changed` with the current text |
-| `refreshReceipts({ releaseId } \| { codePlanId })` | none | (`lib/db/capability-deliveries.ts`) Rewrites `originSummary` when a plan joins or leaves a release, or a release ships, is renamed or restamped; not on release deletion, so the text still names it |
-| `updateCapability(id, data)` | none | Edits title/description/area; lineage untouched |
-| `removeCapability(id, reason?)` | none | Tombstone: `status='removed'` + `removedAt`; reason appended to description as `**Removed:**` |
+| `refreshReceipts({ releaseId } \| { codePlanId })` | caller | (`lib/db/capability-deliveries.ts`) Rewrites `originSummary` when a plan joins or leaves a release, or a release ships, is renamed or restamped; not on release deletion, so the text still names it |
+| `updateCapability(id, data)` | caller | Edits title/description/area; lineage untouched |
+| `removeCapability(id, reason?)` | caller | Tombstone: `status='removed'` + `removedAt`; reason appended to description as `**Removed:**` |
 
 ---
 
@@ -364,21 +386,24 @@ Centered layout with no sidebar.
 
 | Route | Status | Notes |
 |---|---|---|
+| `/setup` | Wired | First run: creates the owner with the code from the server log |
 | `/login` | Wired | Email+password form → `signIn` server action |
-| `/signup` | Wired | Email+password+name → `signUp` server action |
+| `/signup` | Wired | Email+password+name → `signUp`; depends on `REGISTRATION` |
+| `/accept-invite` | Wired | Sets a password for an invited account |
+| `/forgot-password`, `/reset-password` | Wired | Emails a link that works once, for an hour |
 
-Both redirect to `/` on success.
+Signing in and signing up redirect to `/`.
 
 ---
 
 #### Dashboard Layout (`/(dashboard)`)
 All routes share `AppShell`: 64px top header + 256px sidebar. Sidebar contains:
-- Product switcher dropdown — **wired**: "All Products" + per-product options; selection persisted in a cookie (`lib/product-scope-cookie.ts`) and scopes Dashboard, Products, Code Plans, Tasks, and Analytics
-- Primary nav: Dashboard, My Work, Products, Assets, Work Items, Code Plans, Releases, Tasks, Analytics
+- Product switcher dropdown — **wired**: "All Products" + per-product options; selection persisted in a cookie (`lib/product-scope-cookie.ts`) and scopes the pages below. Lists only products you can open
+- Primary nav: Dashboard, My Work, Products, Assets, Work Items, Specs, Code Plans, Releases, Wiki (new tab), Analytics
 - Secondary nav: Team, Integrations, Settings
 - Org/user footer: org name, links to Team/Settings
 
-**Header:** Global search (`components/search-palette.tsx`): `/` or Cmd/Ctrl+K opens a palette that searches as you type via `GET /api/search`, grouped by type; "See all results" opens `/search?q=` with per-type tabs, counts and paging. Search (`lib/db/search.ts`) covers products, assets, code plans, tasks, work items, specs and releases in every product the user can see (`productAccessWhere`; archived products and assets excluded): every word must appear, case-insensitively, in the title, text or external key, title matches rank first, then most recent. Plain `lower() like`, so it runs the same on SQLite and Postgres with no index. Agents get the same search as the `search` MCP tool. Also: bell icon (cosmetic), user avatar dropdown with sign out.
+**Header:** Global search (`components/search-palette.tsx`): `/` or Cmd/Ctrl+K opens a palette that searches as you type via `GET /api/search`, grouped by type; "See all results" opens `/search?q=` with per-type tabs, counts and paging. Search (`lib/db/search.ts`) covers products, assets, code plans, tasks, work items, specs and releases in every product the user can see (`productAccessWhere`; archived products and assets excluded): every word must appear, case-insensitively, in the title, text or external key, title matches rank first, then most recent. Plain `lower() like`, so it runs the same on SQLite and Postgres with no index. Agents get the same search as the `search` MCP tool. Also: a bell with unread notifications, and a user menu with sign out.
 
 ---
 
@@ -394,22 +419,28 @@ All routes share `AppShell`: 64px top header + 256px sidebar. Sidebar contains:
 ---
 
 #### `/my-work` — My Work
-Personal execution view: open tasks assigned to me sorted by end date (overdue in red), plans I own with progress bars, and open work items I own — all respecting the product scope switcher. "My Open Tasks" additionally filters to tasks on **active** plans only (via `TaskWithContext.planStatus`) — a task on a draft plan hasn't started, and one on a completed/cancelled plan is a stale artifact, so neither belongs in a personal to-do list.
+An inbox built from responsibilities, in three bands: **Needs you** (reviews to
+give, feedback to address, mentions, triage, record proposals, missing evidence,
+overdue tasks), **In flight** (your tasks by plan, plans you own, specs you are
+writing) and **Watching** (changes to what you are responsible for). **View as**
+switches between Developer, Code owner, Architect and Eng manager. Queries live
+in `lib/db/my-work.ts`; agents read the same through `get_my_work` and
+`get_review_queue`. See [the My Work guide](guides/my-work.md).
 
 #### `/products` — Products List
 - Grid of product cards with name, description (truncated), tags (max 3 shown), asset count, active plan count
 - "New Product" button and "Add Product" card open the quick-create modal (`ProductCreateDialog`, also reachable from the sidebar switcher) → `createProductAction`
-- Card dropdown: View Details, Edit Product (edit side panel → `updateProductAction`), Delete (confirm → `deleteProductAction`)
+- Card dropdown: View Details, Edit Product (edit side panel → `updateProductAction`), Archive (confirm by typing its name)
 
 ---
 
 #### `/products/[slug]` — Product Detail
-Two tabs: **Assets** and **Code Plans**.
+Tabs: **Assets**, **Description** (rendered markdown, edited in place), **Code Plans**, **Dependencies** and **People & reviews** (responsibilities, the review workflow, and limiting the product to selected members).
 
 **Assets tab** (`assets-section.tsx`):
 - Assets grouped by type (app, service, library, datastore, platform)
 - Each card shows: name, type label, health status with color-coded icon, description, tags, tech debt score bar (if present)
-- Asset card click → **auto-save editor panel** (all fields incl. health + tech debt score; selects commit on change, inputs on blur) → `updateAssetAction`; delete with confirm → `deleteAssetAction`
+- Asset card click → **auto-save editor panel** (all fields incl. health + tech debt score; selects commit on change, inputs on blur) → `updateAssetAction`; archive with confirm
 - "Add Asset" button → create side panel → `createAssetAction`
 - "Settings" button → product edit side panel (`product-edit-panel.tsx`)
 
@@ -434,12 +465,19 @@ Header (type/health badges, current version chip from latest shipped release, re
 - **Overview** (default) — auto-save description + notes (ideation doc) cards
 - **Specs** — native spec picker/creator and linked documents with type, area, status, and version; opens the shared spec editor.
 - **Work Items / Tech Debt / Code Plans / Dependencies** — the asset's slices of the existing views (plans with per-asset branch/PR chips)
-- **History** (v0.4.0–v0.4.2) — reverse-chronological timeline projected from existing rows: shipped releases as version tick marks (with a sticky version ladder), completed plans, resolved work items, debt movement, spec link/update snapshots, and design-log entries (expandable markdown, agent badge for MCP-authored notes, "via plan" anchor chips). Filter chips per entry kind. "Add design note" side panel with optional release/plan anchors and (flagged) AI draft-from-plan.
-- **Record** (v0.4.4) — the asset's current-state register: a candidates banner ("N resolved features can join this asset's record" with a dialog asking whether the item is new or improves an existing core feature, and which spec it delivered when several are linked), **Core features** list (delivery count and latest release, verification freshness dot, expandable markdown and deliveries, edit dialog, remove-with-reason dialog), derived **Known issues** (open bug/ux) and **Debt register** (open tech_debt) cards, and a struck-through **Previously** card for tombstoned capabilities. A separate specs section shows draft/active intent with the current version and one delivery line ("Delivered, version not recorded" when no delivery names a version).
+- **History** — reverse-chronological timeline projected from existing rows: shipped releases as version tick marks (with a sticky version ladder), completed plans, resolved work items, debt movement, spec link/update snapshots, and design-log entries (expandable markdown, agent badge for MCP-authored notes, "via plan" anchor chips). Filter chips per entry kind. "Add design note" side panel with optional release/plan anchors and (flagged) AI draft-from-plan.
+- **Record** (v0.4.4) — the asset's current-state register: a candidates banner ("N resolved features can join this asset's record" with a dialog asking whether the item is new or improves an existing core feature, and which spec it delivered when several are linked), **Core features** list (delivery count and latest release, verification freshness dot, expandable markdown and deliveries, edit dialog, remove-with-reason dialog), derived **Known issues** (open bug/ux) and **Debt register** (open tech_debt) cards, and a struck-through **Previously** card for tombstoned capabilities. **Proposed changes** sit above Core features, with the current and proposed text, evidence, and Accept, Edit and Reject. A core feature shows when it was last checked against the code, and at which commit. A separate specs section shows draft/active intent with the current version and one delivery line ("Delivered, version not recorded" when no delivery names a version).
+
+#### `/specs` — Specs
+Every spec in scope with its type, status, version, review state and open
+discussions, split into current, in review and archived. **New Spec** opens the
+editor.
 
 #### `/specs/[id]` — Native Spec
 Product-authorized reader and TipTap editor with type/area/review metadata,
-version, status, associations, and provenance. Version checks reject stale
+version, status, associations, and provenance. An action bar shows where the
+spec stands and what can happen next. Any two versions can be compared, and
+comments attach to a selected passage. Version checks reject stale
 saves. Superseded specs are read-only and link to their replacement. Native
 spec panels also appear on plan detail and work-item side panels; new-plan and
 new-work-item forms offer a picker/creator.
@@ -473,7 +511,7 @@ Client component (`PlansClient`) with:
 - **Link Milestone** (`plan-sync-dialog.tsx`): binds the plan to a GitHub milestone via an org connection; milestone issues mirror as read-only plan tasks (mixed with native tasks); Unlink converts mirrored tasks to native. Sync also refreshes `code_plan_assets.prStatus` for PR URLs in the connection's repo
 - Stats row: Overall Progress (% + progress bar + task count, over the plan's own tasks and its work items'; says when open linked items have no tasks yet), Target Assets (count + names), Assignees (avatars)
 - Tags row
-- Tabs (v0.4.4: the long-form description + linked spec moved into a default **Overview** tab — the spec anchors the work, and every tab's content starts above the fold): **Overview** (clamped markdown description via `plan-description-card.tsx`, linked design spec via `SpecCard`, empty-state prompt when neither exists) / Tasks / Assets & PRs / Impact / Work Items
+- Tabs (v0.4.4: the long-form description + linked spec moved into a default **Overview** tab — the spec anchors the work, and every tab's content starts above the fold): **Overview** (clamped markdown description via `plan-description-card.tsx`, linked design spec via `SpecCard`, empty-state prompt when neither exists) / Tasks / Assets & PRs / Impact / Work Items / Discussion. A review panel shows who must approve the current revision; in a gated product nothing starts without it
 - **Target Assets & PRs** (`plan-assets-section.tsx`): per-asset rows with branch, PR link, PR status badge; inline edit form; add/remove target assets → plan-asset actions
 - **Impact Analysis**: assets depending on the plan's targets (via `asset_dependencies`), with dependency path and health badges
 - **Linked Work Items**: items linked via `work_item_code_plans` with type/status badges, and their task counts. Linking an item means this plan delivers it: its tasks join the plan's list and progress. Leave follow-ups unlinked
@@ -510,9 +548,17 @@ Client component (`IntegrationsClient`) with:
 - "Sync now" → `syncIntegrationAction` (runs the pull-only sync engine; shows created/updated/unchanged)
 - "New Connection" dialog: provider select (GitHub / GitLab / Jira / Asana / Linear), name, provider scope (repo, project path, Jira project key + site URL, Asana project GID, Linear team key), target product, and the credential — paste a token (stored encrypted) or name a server env var → `createIntegrationAction`. Cards show credential status (token stored / env ✓ / env missing ⚠) and an edit dialog (rename, re-scope, re-target, replace token — blank keeps current)
 - Delete with confirm (mirrored items are kept, stop syncing)
+- See [the issue tracker guide](guides/issue-trackers.md)
 
 #### `/api/mcp/[transport]` — MCP server (no UI)
-Streamable HTTP MCP endpoint (`mcp-handler`) with 93 tools wrapping the query/mutation layer (task assignees resolved by workspace-member email) — reads, plus management of products/assets/dependencies (incl. `move_asset` model refactoring and asset `layer`), plan lifecycle (activate/complete incl. write-back), plan targets, work items, tasks, releases (create/update/attach/version-stamp/ship — shipped releases reject mutation), `get_asset_history`, `record_design_note` (agent-attributed design-log entries), `get_asset_record`, the record proposal tools (`propose_record_changes`, `list_record_proposals`, `decide_record_proposals`; `graduate_work_item` files an add proposal), and seven spec tools (`create_spec`, `get_spec`, `list_specs`, `update_spec`, `supersede_spec`, `link_spec`, `unlink_spec`); `get_modeling_guide` carries the boundary rule and layer taxonomy; record deletes are deliberately excluded (link removals only) — see `docs/specs/mcp-server-spec.md`. Auth: `Authorization: Bearer cpk_…` resolved by `lib/mcp/auth.ts` to a user (scopes: read/write); 401 without a valid key. `proxy.ts` exempts this path from session redirects. Connect: `claude mcp add --transport http codeplans <base>/api/mcp/mcp --header "Authorization: Bearer <key>"`.
+Streamable HTTP endpoint (`mcp-handler`) over the query and mutation layer,
+registered in `lib/mcp/register-tools.ts`. The
+[AI agents guide](guides/ai-agents.md) lists every tool. `/api/mcp/voice/[transport]`
+offers a smaller set for spoken review sessions (`lib/mcp/toolsets.ts`).
+`Authorization: Bearer cpk_…` resolves to a user and a scope in
+`lib/mcp/auth.ts`; without a valid key the answer is 401. People are named by
+their workspace email. The `codeplans` command-line tool uses the same endpoint
+and keys.
 
 #### `/team` — Team Management
 - Requires org membership; shows message if no org
@@ -536,11 +582,11 @@ All charts are wired to `getAnalytics` (live data). Charts (Recharts):
 ---
 
 #### `/settings` — Settings
-Client component with 4 tabs:
-- **Profile:** Name update → `updateProfileAction`; email change with verification flow → `requestEmailChangeAction` / `cancelEmailChangeAction`; photo upload button (not wired); org info card
-- **Notifications:** Email and in-app notification toggles (cosmetic — not persisted)
-- **Security:** Password change form → `changePasswordAction`; 2FA setup and Delete Account button (not wired)
-- **API Keys** (`api-keys-panel.tsx`): create (name + read/write scope; plaintext shown once), list (prefix, scope, last-used), revoke → API key actions
+- **Profile:** name, email change with verification, workspace membership
+- **Notifications:** which events reach you by email, and the products and assets you muted
+- **Security:** change password, which signs out your other sessions
+- **API Keys:** create (name and scope, shown once), list and revoke, with connection snippets for each agent
+- **Workspace** (owners and admins): the default review workflow, whether agents may record decisions, and workspace notifications (`/settings/notifications`): channels, events and recent deliveries
 
 ---
 
@@ -557,17 +603,12 @@ Client component with 4 tabs:
 
 ---
 
-### Known Gaps & Unwired Features
-
-Structural/roadmap gaps (work items, integrations, repo/PR layer, org cleanup) are
-tracked in `docs/specs/design-spec-v3.md`; the list below covers implementation gaps
-in the current feature set.
+### Known Gaps
 
 | Area | Gap |
 |---|---|
 | Analytics | No time-range filtering (fixed windows: 8 weeks / 6 months) |
-| Search | Header search input is cosmetic only |
-| Settings | Photo upload, 2FA, Delete Account not wired |
-| Integrations | GitHub + GitLab Issues; sync is manual ("Sync now") — no scheduler/webhooks; assignee mapping not implemented (provider login stored in externalData). Write-back is completion comments only |
-| Scheduled sync | Sync remains manual ("Sync now" / link-time); no scheduler or webhooks |
-| Notifications | All toggles cosmetic; no notification system exists |
+| Settings | Photo upload and two-factor authentication are shown but not available |
+| Integrations | Sync runs when someone presses **Sync now** or links a milestone; no schedule or webhooks. Assignees are not matched to people. The only write-back is a completion comment |
+| Notifications | Slack posts go to one channel for the whole workspace, so they can mention a restricted product |
+| Releases | Notes are copied by hand; publishing them to GitHub is planned |
