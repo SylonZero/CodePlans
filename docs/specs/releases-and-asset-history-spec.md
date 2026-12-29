@@ -1,9 +1,9 @@
 # Releases & Asset History — Design Spec
 
-> **Status: PROPOSED** (2026-08). Companion to `docs/specs/design-spec-v3.md`; extends
-> its data layer and access model without changing existing semantics. Targets the
-> v0.4.x line. The implemented state of the app remains documented in
-> `docs/app-spec.md`.
+> **Status: SHIPPED** (all four phases, `v0.4.0`–`v0.4.3`, 2026-08). This is the
+> original design. For how it works now, see
+> [Releases and versions](../guides/releases-and-versions.md) and
+> [Asset history](../guides/asset-history.md).
 
 ---
 

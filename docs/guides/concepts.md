@@ -128,8 +128,8 @@ events. Shipped releases become read-only, because the record of what shipped
 must stay trustworthy. Corrections reopen deliberately.
 
 **4. Agents are first-class users.** Everything the UI can do to the model,
-the MCP server exposes — currently 93 tools, with the same access rules and
-guardrails enforced at the tool layer (shipped releases reject mutation,
+the MCP server exposes (see the [full catalog](ai-agents.md#the-tool-catalog)),
+with the same access rules and guardrails enforced at the tool layer (shipped releases reject mutation,
 mirrored items reject writes to tracker-owned fields). Modeling guidance
 ships *inside* the tools (`get_modeling_guide`, and heuristics in tool
 descriptions), because for agent-driven modeling, the tool description *is*

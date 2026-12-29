@@ -57,6 +57,12 @@
         <p>Railway, Fly.io or Docker: choosing SQLite or Postgres, first sign-in at /setup, upgrades and settings.</p>
         <div class="doc-arrow">Read → </div>
       </a>
+      <a class="doc-card" href="https://github.com/SylonZero/CodePlans/blob/master/docs/guides/issue-trackers.md">
+        <div class="doc-tag">Guide</div>
+        <h3>Connecting an Issue Tracker</h3>
+        <p>Mirror issues from GitHub, GitLab, Jira, Asana or Linear, link milestones to plans, and keep pull request status current.</p>
+        <div class="doc-arrow">Read → </div>
+      </a>
       <a class="doc-card" href="https://github.com/SylonZero/CodePlans/blob/master/docs/guides/enterprise-extensions.md">
         <div class="doc-tag">Guide</div>
         <h3>Enterprise Extensions</h3>
@@ -144,7 +150,7 @@
       <a class="doc-card" href="https://github.com/SylonZero/CodePlans/blob/master/docs/guides/ai-agents.md">
         <div class="doc-tag">Guide</div>
         <h3>Working with AI Agents</h3>
-        <p>Connect Claude Code, Cursor, and friends over MCP: the full 75-tool catalog, recommended agent workflows, and the AI drafting flags.</p>
+        <p>Connect Claude Code, Cursor, and friends over MCP: the full tool catalog, recommended agent workflows, and the AI drafting flags.</p>
         <div class="doc-arrow">Read → </div>
       </a>
       <a class="doc-card" href="https://github.com/SylonZero/CodePlans/blob/master/docs/specs/native-spec-entity-v1.md">
@@ -162,7 +168,7 @@
       <a class="doc-card" href="https://github.com/SylonZero/CodePlans/blob/master/docs/specs/asset-record-spec.md">
         <div class="doc-tag">Design</div>
         <h3>Asset Record Spec</h3>
-        <p>The capabilities register per asset shipped in v0.4.4; since v0.7.26 agents can propose changes to it for a person to accept. Planned: a guided check against the code and round-trip release publishing.</p>
+        <p>The capabilities register per asset shipped in v0.4.4; agents can propose changes to it for a person to accept, and check it against the code. Planned: publishing release notes to GitHub.</p>
         <div class="doc-arrow">Read → </div>
       </a>
       <a class="doc-card" href="https://github.com/SylonZero/CodePlans/blob/master/docs/specs/asset-atlas-spec.md">
@@ -198,7 +204,7 @@
       <a class="doc-card" href="https://github.com/SylonZero/CodePlans/blob/master/docs/db-diagrams/database-schemas-current.md">
         <div class="doc-tag">Reference</div>
         <h3>Database Schemas</h3>
-        <p>Current database schema diagrams covering both SQLite and Postgres configurations.</p>
+        <p>Every table and how they relate, for SQLite and Postgres.</p>
         <div class="doc-arrow">Read → </div>
       </a>
     </div>
@@ -238,17 +244,17 @@
           <tr><td>Asset dependency mapping &amp; impact analysis</td><td><span class="status-pill done">Available</span></td></tr>
           <tr><td>Analytics wired to real data</td><td><span class="status-pill done">Available</span></td></tr>
           <tr><td>Activity feed</td><td><span class="status-pill done">Available</span></td></tr>
-          <tr><td>GitHub, GitLab, Jira, Asana &amp; Linear integrations (pull-only)</td><td><span class="status-pill done">Available</span></td></tr>
+          <tr><td>GitHub, GitLab, Jira, Asana &amp; Linear integrations</td><td><span class="status-pill done">Available</span></td></tr>
           <tr><td>Milestone-linked plans &amp; PR auto-linking</td><td><span class="status-pill done">Available</span></td></tr>
           <tr><td>Write-back: plan-completion comments on tracker issues</td><td><span class="status-pill done">Available</span></td></tr>
-          <tr><td>MCP server (Claude Code, Cursor, Codex, Copilot, Antigravity — API-key auth, 93 tools)</td><td><span class="status-pill done">Available</span></td></tr>
+          <tr><td>MCP server (Claude Code, Cursor, Codex, Copilot, Antigravity — API keys with four scopes)</td><td><span class="status-pill done">Available</span></td></tr>
           <tr><td>Releases — delivery grouping with per-asset version stamps &amp; derived release notes</td><td><span class="status-pill done">Available</span></td></tr>
           <tr><td>Asset history timeline, version ladder &amp; design log (user + agent authored)</td><td><span class="status-pill done">Available</span></td></tr>
           <tr><td>AI drafting — release notes &amp; design notes (feature-flagged)</td><td><span class="status-pill done">Available</span></td></tr>
-          <tr><td>Asset Record — per-asset capabilities register with delivery lineage (v0.4.4)</td><td><span class="status-pill done">Available</span></td></tr>
+          <tr><td>Asset record — core features with the deliveries that built them, proposed changes and checks against the code (v0.4.4, extended in v0.7.25 to v0.7.28)</td><td><span class="status-pill done">Available</span></td></tr>
           <tr><td>Asset Atlas — live system map with health/debt/activity lenses (v0.4.5)</td><td><span class="status-pill done">Available</span></td></tr>
           <tr><td>Layers &amp; model boundaries — asset layers, Atlas layer columns, move_asset (v0.4.6)</td><td><span class="status-pill done">Available</span></td></tr>
-          <tr><td>Asset Record — agent reconciliation &amp; round-trip publishing</td><td><span class="status-pill plan">Planned</span></td></tr>
+          <tr><td>Publishing a release's notes to GitHub</td><td><span class="status-pill plan">Planned</span></td></tr>
           <tr><td>Product Wiki — product map, core features, work register, document readers &amp; search (v0.5.0, rebuilt in v0.7.27)</td><td><span class="status-pill done">Available</span></td></tr>
           <tr><td>Native specs — versioned editing, supersession, asset/plan/work-item links (v0.4.7)</td><td><span class="status-pill done">Available</span></td></tr>
           <tr><td>Spec History events &amp; pinned delivery versions in Asset Record</td><td><span class="status-pill done">Available</span></td></tr>

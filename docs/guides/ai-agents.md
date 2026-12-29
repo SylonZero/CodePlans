@@ -38,7 +38,9 @@ the server and adds the CodePlans [agent skills](agent-skills.md):
 `/plugin marketplace add SylonZero/CodePlans`, then
 `/plugin install codeplans@codeplans`.
 
-## The tool catalog (93 tools)
+## The tool catalog
+
+There are 93 tools.
 
 **Read** (any key):
 

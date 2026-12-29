@@ -5,9 +5,8 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![Drizzle ORM](https://img.shields.io/badge/Drizzle_ORM-SQLite_%7C_Postgres-C5F74F?logo=drizzle&logoColor=black)](https://orm.drizzle.team)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-38BDF8?logo=tailwindcss&logoColor=white)](https://tailwindcss.com)
-[![Tests](https://img.shields.io/badge/Tests-483_passing-brightgreen?logo=vitest&logoColor=white)](tests/)
 [![CI](https://github.com/SylonZero/CodePlans/actions/workflows/test.yml/badge.svg)](https://github.com/SylonZero/CodePlans/actions/workflows/test.yml)
-[![MCP tools](https://img.shields.io/badge/MCP-75_tools-8B5CF6)](docs/guides/ai-agents.md)
+[![MCP tools](https://img.shields.io/badge/MCP-93_tools-8B5CF6)](docs/guides/ai-agents.md)
 [![Docs](https://img.shields.io/badge/Docs-GitHub_Pages-4ade80)](https://sylonzero.github.io/CodePlans)
 [![Deploy](https://img.shields.io/badge/Deploy-Railway_%7C_Fly.io_%7C_Docker-0B0D0E?logo=docker&logoColor=white)](docs/guides/deploying.md)
 
@@ -15,7 +14,7 @@
 
 CodePlans is an open-source engineering planning tool that helps teams manage coordinated code changes across complex systems. It maps demand (work items: features, bugs, tech debt) onto delivery (code plans and tasks) across your architecture (products and assets), giving teams a shared view of what's changing, where, and why. Code owners and architects review plans and specs before the work starts, My Work tells each person what needs them, and the Product Wiki brings specs, decisions, and delivery records together into a searchable view of your system.
 
-→ **Beta signup:** [codeplans.ai](https://codeplans.ai) · **Docs:** [sylonzero.github.io/CodePlans](https://sylonzero.github.io/CodePlans)
+→ **Beta signup:** [codeplans.ai](https://codeplans.ai) · **Docs:** [sylonzero.github.io/CodePlans](https://sylonzero.github.io/CodePlans) · **What's new:** [release notes](https://github.com/SylonZero/CodePlans/releases)
 
 | | |
 |---|---|
@@ -38,8 +37,11 @@ CodePlans sits between your issue tracker and your architecture diagram:
 
 - **Products** group your system's components under a planning boundary
 - **Assets** represent individual components (apps, services, libraries, datastores, platforms) with health and tech debt tracking
-- **Work Items** are the demand side — features, bugs, UX issues, and tech debt items — linked many-to-many to the plans that address them (natively, or mirrored from GitHub/GitLab)
+- **Work Items** are the demand side — features, bugs, UX issues, and tech debt items — linked many-to-many to the plans that address them (natively, or mirrored from [your issue tracker](docs/guides/issue-trackers.md))
 - **Code Plans** coordinate related changes across assets with owners, assignees, deadlines, per-asset branch/PR tracking, and progress
+- **Specs** say what is intended, version by version, and link to the assets, work items and plans they apply to
+- **Releases** group the plans that ship together and stamp each asset's version
+- **Asset record** says what each asset does today, as core features with the deliveries that built them
 - **Tasks** are the technical steps of a work item, in order, or work that belongs to a plan itself; a plan lists both, grouped by work item
 - **Responsibilities** (engineering managers, architects, code owners) decide who reviews what and what shows up in each person's My Work; org roles still decide what they're allowed to do
 
@@ -59,8 +61,22 @@ the bottom, and lines for what relies on what.
 
 *Screenshots come from the demo workspace. [See asset pages, the reader and search in the visual tour →](https://sylonzero.github.io/CodePlans/specs.html)*
 
-Run `pnpm db:migrate` before deploying to apply the additive SQLite/PostgreSQL
-attribution migration. See the [wiki guide](docs/guides/product-wiki.md).
+See the [wiki guide](docs/guides/product-wiki.md).
+
+---
+
+## An asset record that stays true
+
+**Know what each part of your system does today, and what built it.** Specs say
+what you intend. The record says what is there.
+
+- **It fills in as work finishes.** Completing a plan or shipping a release asks what each delivered feature changed: a new core feature, an improvement to one, or nothing.
+- **Agents propose, people decide.** An agent drafts the changes with its evidence. Nothing changes until someone accepts, edits or rejects them.
+- **It can be checked against the code.** Run `/codeplans-check-record` in a checkout. It confirms what still holds, corrects what doesn't, and shows when each core feature was last checked.
+
+[![An asset's record: a change an agent proposed, with the current and new text and its evidence, waiting for a person to accept](docs/screenshots/asset-record.png)](docs/guides/asset-history.md#history-and-record)
+
+See [asset history and record](docs/guides/asset-history.md#history-and-record).
 
 ---
 
@@ -70,7 +86,7 @@ attribution migration. See the [wiki guide](docs/guides/product-wiki.md).
 review a plan before work starts, not the PR after it's done.
 
 - **Responsibilities, not permissions:** name engineering managers and architects per product, and code owners per asset. Reviewers are suggested from them.
-- **Reviews pinned to a version:** approving v3 says nothing about v4. Revising a spec or plan marks earlier approvals outdated and tells the people involved. Products choose **Open** (optional reviews) or **Guided** (suggested reviewers, confirmation before activating unapproved work).
+- **Reviews pinned to a version:** approving v3 says nothing about v4. Revising a spec or plan marks earlier approvals outdated and tells the people involved. Products choose **Open** (optional reviews), **Guided** (suggested reviewers, confirmation before activating unapproved work) or **Gated** (nothing starts without an approval of the current version).
 - **Anchored discussion:** comment on selected spec text, ask questions, suggest changes, @mention teammates and resolve threads.
 - **My Work:** an inbox of what needs you (reviews, triage, mentions, evidence gaps), what you're carrying, and what changed, with Developer, Code owner, Architect and Eng manager lenses.
 - **Notifications:** a bell in the app, plus email through Resend and a Slack incoming webhook. Admins choose events per channel; people turn off their own email and mute products or assets.
@@ -93,7 +109,7 @@ See the [reviews guide](docs/guides/reviews-and-comments.md), [My Work guide](do
 | Tasks on work items and plans (plan a work item as ordered steps, grouped plan task list, board view, deep-linkable task panel) | ✅ Available |
 | Dashboard with velocity metrics | ✅ Available |
 | Organization & team management | ✅ Available |
-| Role-based access (owner / admin / editor / viewer) | ✅ Available |
+| Role-based access (owner / admin / editor / viewer), and products limited to selected members | ✅ Available |
 | SQLite local mode (no cloud required) | ✅ Available |
 | Postgres for larger or managed deployments | ✅ Available |
 | Work items — features, bugs & tech debt register, linkable to code plans | ✅ Available |
@@ -102,16 +118,22 @@ See the [reviews guide](docs/guides/reviews-and-comments.md), [My Work guide](do
 | Asset Atlas — live system map with health/debt/activity lenses, plus grid & table views | ✅ Available |
 | Analytics wired to real data (velocity, effort accuracy, debt by product) | ✅ Available |
 | Activity feed | ✅ Available |
-| GitHub, GitLab, Jira, Asana & Linear integrations (pull-only mirror into work items) | ✅ Available |
-| MCP server — 93 tools incl. text search, native specs with version history, reviews & comments, responsibilities, product/asset/dependency management, model refactoring (move_asset), releases, design notes & the asset record | ✅ Available |
+| Global search — `/` or ⌘K across everything you can see | ✅ Available |
+| [GitHub, GitLab, Jira, Asana & Linear](docs/guides/issue-trackers.md) — issues mirrored as work items, with a comment back when a plan completes | ✅ Available |
+| Outside reports — import from public GitHub repositories, forums or support, with triage | ✅ Available |
+| MCP server — text search, native specs with version history, reviews & comments, responsibilities, product/asset/dependency management, model refactoring (move_asset), releases, design notes & the asset record | ✅ Available |
+| Agent skills — a Claude Code plugin, or `npx skills add` for any agent | ✅ Available |
+| Command-line tool — [`@codeplans/cli`](docs/guides/cli.md), with product setup from a manifest | ✅ Available |
+| API key scopes — read, review only, author, read + write | ✅ Available |
 | Milestone-linked plans with mirrored tasks (mixed mode) | ✅ Available |
 | PR auto-linking (plan-asset PR status refreshed on sync) | ✅ Available |
 | Releases — delivery grouping with per-asset version stamps & derived release notes | ✅ Available |
+| Asset record — core features with the deliveries that built them, proposed changes & checks against the code | ✅ Available |
 | Asset history timeline, version ladder & design log (user + agent authored) | ✅ Available |
 | Native specs — versioned editing, supersession, asset/plan/work-item links & pinned delivery receipts | ✅ Available |
 | Spec revision history — read-only earlier versions and line diffs | ✅ Available |
 | Responsibilities — engineering managers & architects per product, code owners per asset | ✅ Available |
-| Plan & spec reviews pinned to a version, with Open / Guided workflows | ✅ Available |
+| Plan & spec reviews pinned to a version, with Open / Guided / Gated workflows | ✅ Available |
 | Threaded, anchored comments with @mentions on specs, plans, work items, releases & assets | ✅ Available |
 | My Work — needs you / in flight / watching, role lenses & evidence gaps | ✅ Available |
 | Notifications — in-app bell, email (Resend) & Slack webhook, per-event admin rules, email opt-outs & mutes | ✅ Available |
@@ -133,7 +155,7 @@ See the [reviews guide](docs/guides/reviews-and-comments.md), [My Work guide](do
 | Database | SQLite (local / libsql) or PostgreSQL (cloud) |
 | Auth | Email and password (bcrypt + Auth.js session cookie) |
 | Charts | Recharts |
-| Testing | Vitest (483 tests) |
+| Testing | Vitest |
 
 ---
 
@@ -267,62 +289,48 @@ Point `DATABASE_URL` at any Postgres database (`postgresql://…`), set
 
 ```
 CodePlans/
-├── app/                        # Next.js App Router
-│   ├── (auth)/                 # Login & signup pages
-│   └── (dashboard)/            # Protected app pages
-│       ├── page.tsx            # Dashboard
-│       ├── products/           # Product list + detail
-│       ├── plans/              # Code Plans list + detail
-│       ├── tasks/              # Redirects old task links to their plan
-│       ├── team/               # Team & org management
-│       ├── analytics/          # Analytics
-│       └── settings/           # User settings
+├── app/
+│   ├── (auth)/                 # Sign-in, sign-up, setup and invitations
+│   ├── (dashboard)/            # The app: my work, products, assets, work items,
+│   │                           #   specs, plans, releases, analytics, settings
+│   ├── (wiki)/                 # The Product Wiki, in its own full-window layout
+│   └── api/                    # MCP server, search, health check, cron
 ├── cli/                        # The codeplans command-line tool (npm: @codeplans/cli)
-├── components/
-│   ├── app-shell.tsx           # Sidebar + header layout
-│   ├── dashboard/              # Dashboard widgets
-│   └── ui/                     # Radix/shadcn primitives
+├── components/                 # Shared UI, including Radix/shadcn primitives
 ├── lib/
-│   ├── auth/                   # Pluggable auth adapters
-│   ├── db/
-│   │   ├── schema.sqlite.ts    # SQLite schema (Drizzle)
-│   │   ├── schema.pg.ts        # Postgres schema (Drizzle)
-│   │   ├── queries.ts          # Read queries
-│   │   ├── mutations.ts        # Write operations
-│   │   ├── migrations/         # SQL migration files
-│   │   └── seed.ts             # Development seed data
-│   ├── config.ts               # Environment config
-│   └── types.ts                # Shared TypeScript types
+│   ├── auth/                   # Accounts and sessions
+│   ├── db/                     # Schemas (SQLite and Postgres), queries, writes,
+│   │                           #   permissions, migrations and seed data
+│   ├── integrations/           # GitHub, GitLab, Jira, Asana and Linear connectors
+│   ├── mcp/                    # MCP tools, API keys and their scopes
+│   └── wiki/                   # What the Wiki's map and pages show
+├── plugins/codeplans/          # Agent skills and the Claude Code plugin
 ├── tests/
-│   ├── helpers/db.ts           # Test fixtures & helpers
-│   └── lib/                    # Query & mutation tests
-└── docs/                       # Technical documentation
+└── docs/                       # Docs site, guides and design specs
 ```
 
 ---
 
-## Database Schema
-
-The core data model:
+## Data Model
 
 ```
-users
-  └── organizationMembers ──→ organizations
-        └── products
-              ├── assets
-              │     └── assetDependencies
-              └── codePlans
-                    └── tasks
+workspace
+  └── products
+        ├── assets ─── dependencies, code owners, core features, design notes
+        ├── work items ─── tasks
+        ├── code plans ─── tasks, target assets with their pull requests
+        ├── releases ─── plans, asset versions
+        └── specs ─── versions, links to assets, work items and plans
 ```
 
-Both SQLite and Postgres schemas are maintained in parallel under `lib/db/`. Migrations live in `lib/db/migrations/{sqlite,postgres}/`.
+SQLite and Postgres schemas are maintained in parallel under `lib/db/`, with migrations in `lib/db/migrations/{sqlite,postgres}/`. See the [database reference](docs/db-diagrams/database-schemas-current.md) for every table.
 
 ---
 
 ## Running Tests
 
 ```bash
-pnpm test              # run all tests (416 tests across 41 files)
+pnpm test              # run all tests
 pnpm test:watch        # watch mode
 pnpm test:coverage     # with coverage report
 ```
@@ -474,42 +482,63 @@ See the [CLI guide](docs/guides/cli.md).
 
 ## Roadmap
 
-- [x] Product & asset CRUD forms — shipped in v0.1.5 (side panels & quick modals)
-- [x] Code Plan create/edit flows — shipped in v0.1.5
-- [x] Task create/edit panel + inline status updates — shipped in v0.1.5
-- [x] Team invite flow (invite, change role, remove)
-- [x] **v0.2.0 — Schema foundations & single-team cleanup:** work items + plan links, per-asset plan rows (branch/PR fields), repo paths, provenance columns; default-org bootstrap, org-membership access model
-- [x] **v0.2.1 — Work items & tech debt UI:** backlog views, debt register by asset/area, activity feed (event log)
-- [x] **v0.2.2 — Dependency mapping & impact analysis;** analytics wired to real data
-- [x] **v0.2.3 — Integrations framework** + first connector (GitHub Issues), pull-only sync
-- [x] **v0.2.4 — Task-level sync & mixed plans;** PR auto-linking
-- [x] **v0.2.5 — GitLab Issues connector** (incl. self-hosted instances)
-- [x] **v0.3.0 — Write-back:** plan-completion comments on mirrored tracker issues; deprecated plan array columns dropped
-- [x] **v0.3.1 — MCP server:** API-key auth, 13 tools for Claude Code/Desktop
-- [x] **v0.3.2 — MCP management tools:** products, assets, dependencies, plan lifecycle/targets (25 tools total)
-- [x] **v0.3.4 — Linked design specs:** Spec URL on plans/work items, read-only in-app markdown rendering (private repos via connection tokens)
-- [x] **v0.3.5–v0.3.9 — Agent-driven modeling & spec polish:** modeling guidance in MCP tools + monorepo modeling guide, re-runnable modeling (reconcile + dedup), docs-corpus capture support, spec rendering in work-item panels, paginated list views
-- [x] **v0.3.10–v0.3.16 — Editing & workflow UX:** auto-save panels, inline row editing, quick-add & bulk select, invite emails, My Work view, task scheduling dates, plan-centric task editing; paste-able integration tokens encrypted at rest
-- [x] **v0.3.17 — Jira / Asana / Linear connectors** (pull-only mirror), edit-connection UI, "Me" filters
-- [x] **v0.3.18–v0.3.23 — UI refinement:** agent connect snippets beside API key generation, light/dark/system theme switcher, Code Plan detail redesign, plan assignees derived from task assignment, Work Items filters + reworked Tech Debt Register, persisted view preferences
-- [x] **v0.3.24–v0.3.25 — Asset ownership & detail page:** code owners (routing & visibility), asset detail page with notes/ideation doc
-- [x] **v0.3.26–v0.3.29 — Rich text editing:** TipTap editor (markdown + GFM canonical) and markdown rendering for plan descriptions; MCP connect snippets for Codex, Copilot & Antigravity
-- [x] **v0.4.0 — Derived asset history:** History tab on assets — plans delivered, work items resolved, debt movement, projected from existing data
-- [x] **v0.4.1 — Releases:** delivery grouping above code plans with per-asset version stamps, derived work-item rollups (release notes), ship lifecycle
-- [x] **v0.4.2 — Version-structured history & design log:** version ladder on asset history, user/agent-authored design notes, plan-side release picker, 10 new MCP tools (39 total)
-- [x] **v0.4.3 — AI drafting (feature-flagged):** release notes & design notes drafted from delivered work, always landing in an editor
-- [x] **v0.4.4 — Asset Record (Phase A):** per-asset capabilities register with delivery lineage, graduation from resolved work items, derived known-issues/debt sections, tombstoned removals, `get_asset_record` + `graduate_work_item` MCP tools (41 total)
-- [x] **v0.4.5 — Asset Atlas** (see [`docs/specs/asset-atlas-spec.md`](docs/specs/asset-atlas-spec.md)): top-level Assets view — a live system map (products as columns, dependency edges, health/debt/activity lenses, blast-radius hover) plus grid and sortable table views
-- [x] **v0.4.6 — Layers & model boundaries** (see [`docs/specs/layers-and-boundaries-spec.md`](docs/specs/layers-and-boundaries-spec.md)): asset `layer` field with display-time type defaults, Atlas layer columns (auto for single-product scope), `move_asset` model refactoring, boundary rule + layer taxonomy in the MCP modeling guide (42 tools)
-- [x] **[v0.4.7 — Native Specs](https://github.com/SylonZero/CodePlans/releases/tag/v0.4.7):** first-class versioned specs, asset/plan/work-item associations, pinned delivery receipts, legacy URL import, and consistent GFM rendering
-- [x] **[v0.5.0 — Product Wiki](https://github.com/SylonZero/CodePlans/releases/tag/v0.5.0):** full-window asset pages and document readers, product-wide search, contextual links, versions, timestamps, and creator/editor attribution
-- [x] **[v0.5.1 — Deletion, cascade safety & audit trail](https://github.com/SylonZero/CodePlans/releases/tag/v0.5.1):** MCP delete tools for tasks, work items, plans & releases with blast-radius disclosure; confirmation dialogs on every destructive UI action; a centralized audit log covering every mutation across the UI and MCP; standardized creator/updater attribution with a data backfill for pre-existing rows; role-based delete authorization (org owner/admin vs. creator-or-assignee-only for everyone else); and a fixed privilege-escalation gap in team role management
-- [x] **[v0.5.2 — Asset archive & attribution visibility](https://github.com/SylonZero/CodePlans/releases/tag/v0.5.2):** Asset delete replaced with a reversible archive/soft-delete tombstone — hidden from lists/pickers/Atlas but nothing referencing it is touched — plus `archive_asset`/`restore_asset` MCP tools disclosing reference counts; `createdById`/`updatedById` now exposed through the query layer (plans, tasks, work items, releases), closing a gap from v0.5.1 where attribution was backfilled but never surfaced to readers
-- [x] **[v0.5.3 — Product archive & hardened authorization](https://github.com/SylonZero/CodePlans/releases/tag/v0.5.3):** Product hard-delete replaced with the same archive/soft-delete tombstone, the highest blast radius in the schema — nothing beneath a product (assets, plans, releases, work items, specs) is touched, it just stops resolving until restored; `archive_product`/`restore_product` MCP tools; typed-name confirmation with a full blast-radius breakdown in the UI; and a closed access-control gap where `updateAssetAction` had no check that the asset was actually accessible to the caller. Completes the deletion & audit initiative started in v0.5.1
-- [x] **Collaboration loop (next release)** (see [`docs/specs/collaboration-review-notifications-spec.md`](docs/specs/collaboration-review-notifications-spec.md)): responsibilities, plan and spec reviews pinned to a version with Open/Guided workflows, anchored comments with @mentions, spec revision history and diffs, the My Work inbox with role lenses and evidence gaps, and notifications in-app, by email (Resend) and to Slack with admin rules, opt-outs and mutes
-- [x] **v0.7.25–v0.7.28 — A record that stays true** (see [Asset history and record](docs/guides/asset-history.md#history-and-record)): core features with every delivery that built them, record changes captured when a plan or release closes, and agent checks of the record against the code that a person accepts
-- [ ] **Planned — Release publishing** (see [`docs/specs/asset-record-spec.md`](docs/specs/asset-record-spec.md)): publish a release's notes to GitHub
+**Next**
+
+- [ ] Publish a release's notes to GitHub from CodePlans (see the [asset record spec](docs/specs/asset-record-spec.md))
 - [ ] AI-assisted effort estimation
+
+**Shipped.** The [release notes](https://github.com/SylonZero/CodePlans/releases) have every version in full.
+
+- **v0.7.29 — Restricted products stay private:** mentions, notifications, pickers and the activity feed follow who can open a product
+- **v0.7.25–v0.7.28 — A record that stays true** (see [asset history and record](docs/guides/asset-history.md#history-and-record)): core features with every delivery that built them, changes captured when a plan or release closes, and checks against the code that a person accepts
+- **v0.7.27 — The Wiki as a map** (see the [wiki guide](docs/guides/product-wiki.md)): a map of the product's assets, asset pages with core features and a work register, feature pages, and ⌘K
+- **v0.7.23–v0.7.24 — Work items planned as tasks:** ordered steps on a work item, before or inside a code plan, and `/codeplans-work` for the whole coding workflow
+- **v0.7.13–v0.7.19 — Reviews with an agent:** a ranked review queue over MCP, decisions recorded with where they came from, a voice toolset, and review-only and author API keys
+- **v0.7.12 — Closing the loop:** completing a plan or shipping a release resolves the work items it delivered
+- **v0.7.9 — Restricted products:** limit a product to selected members
+- **v0.7.7 — Command-line tool:** [`@codeplans/cli`](docs/guides/cli.md), with product setup from a manifest
+- **v0.7.5 — Gated reviews:** nothing starts without an approval of the current version
+- **v0.7.1–v0.7.3 — Outside reports, search and skills:** import and triage external issues, global search, published [agent skills](docs/guides/agent-skills.md)
+- **v0.7.0 — Deploy anywhere:** one image for Railway, Fly.io or Docker, on SQLite or Postgres
+- **v0.6.0–v0.6.2 — Collaboration loop** (see the [design](docs/specs/collaboration-review-notifications-spec.md)): responsibilities, reviews pinned to a version, anchored comments, My Work, and notifications in-app, by email and in Slack
+
+<details>
+<summary>Earlier versions (v0.1.5 to v0.5.3)</summary>
+
+- Product & asset CRUD forms — shipped in v0.1.5 (side panels & quick modals)
+- Code Plan create/edit flows — shipped in v0.1.5
+- Task create/edit panel + inline status updates — shipped in v0.1.5
+- Team invite flow (invite, change role, remove)
+- **v0.2.0 — Schema foundations & single-team cleanup:** work items + plan links, per-asset plan rows (branch/PR fields), repo paths, provenance columns; default-org bootstrap, org-membership access model
+- **v0.2.1 — Work items & tech debt UI:** backlog views, debt register by asset/area, activity feed (event log)
+- **v0.2.2 — Dependency mapping & impact analysis;** analytics wired to real data
+- **v0.2.3 — Integrations framework** + first connector (GitHub Issues), pull-only sync
+- **v0.2.4 — Task-level sync & mixed plans;** PR auto-linking
+- **v0.2.5 — GitLab Issues connector** (incl. self-hosted instances)
+- **v0.3.0 — Write-back:** plan-completion comments on mirrored tracker issues; deprecated plan array columns dropped
+- **v0.3.1 — MCP server:** API-key auth, for Claude Code and Claude Desktop
+- **v0.3.2 — MCP management tools:** products, assets, dependencies, plan lifecycle/targets
+- **v0.3.4 — Linked design specs:** Spec URL on plans/work items, read-only in-app markdown rendering (private repos via connection tokens)
+- **v0.3.5–v0.3.9 — Agent-driven modeling & spec polish:** modeling guidance in MCP tools + monorepo modeling guide, re-runnable modeling (reconcile + dedup), docs-corpus capture support, spec rendering in work-item panels, paginated list views
+- **v0.3.10–v0.3.16 — Editing & workflow UX:** auto-save panels, inline row editing, quick-add & bulk select, invite emails, My Work view, task scheduling dates, plan-centric task editing; paste-able integration tokens encrypted at rest
+- **v0.3.17 — Jira / Asana / Linear connectors** (pull-only mirror), edit-connection UI, "Me" filters
+- **v0.3.18–v0.3.23 — UI refinement:** agent connect snippets beside API key generation, light/dark/system theme switcher, Code Plan detail redesign, plan assignees derived from task assignment, Work Items filters + reworked Tech Debt Register, persisted view preferences
+- **v0.3.24–v0.3.25 — Asset ownership & detail page:** code owners (routing & visibility), asset detail page with notes/ideation doc
+- **v0.3.26–v0.3.29 — Rich text editing:** TipTap editor (markdown + GFM canonical) and markdown rendering for plan descriptions; MCP connect snippets for Codex, Copilot & Antigravity
+- **v0.4.0 — Derived asset history:** History tab on assets — plans delivered, work items resolved, debt movement, projected from existing data
+- **v0.4.1 — Releases:** delivery grouping above code plans with per-asset version stamps, derived work-item rollups (release notes), ship lifecycle
+- **v0.4.2 — Version-structured history & design log:** version ladder on asset history, user/agent-authored design notes, plan-side release picker, MCP release tools
+- **v0.4.3 — AI drafting (feature-flagged):** release notes & design notes drafted from delivered work, always landing in an editor
+- **v0.4.4 — Asset Record (Phase A):** per-asset capabilities register with delivery lineage, graduation from resolved work items, derived known-issues/debt sections, tombstoned removals, `get_asset_record` + `graduate_work_item` MCP tools (41 total)
+- **v0.4.5 — Asset Atlas** (see [`docs/specs/asset-atlas-spec.md`](docs/specs/asset-atlas-spec.md)): top-level Assets view — a live system map (products as columns, dependency edges, health/debt/activity lenses, blast-radius hover) plus grid and sortable table views
+- **v0.4.6 — Layers & model boundaries** (see [`docs/specs/layers-and-boundaries-spec.md`](docs/specs/layers-and-boundaries-spec.md)): asset `layer` field with display-time type defaults, Atlas layer columns (auto for single-product scope), `move_asset` model refactoring, boundary rule + layer taxonomy in the MCP modeling guide 
+- **[v0.4.7 — Native Specs](https://github.com/SylonZero/CodePlans/releases/tag/v0.4.7):** first-class versioned specs, asset/plan/work-item associations, pinned delivery receipts, legacy URL import, and consistent GFM rendering
+- **[v0.5.0 — Product Wiki](https://github.com/SylonZero/CodePlans/releases/tag/v0.5.0):** full-window asset pages and document readers, product-wide search, contextual links, versions, timestamps, and creator/editor attribution
+- **[v0.5.1 — Deletion, cascade safety & audit trail](https://github.com/SylonZero/CodePlans/releases/tag/v0.5.1):** MCP delete tools for tasks, work items, plans & releases with blast-radius disclosure; confirmation dialogs on every destructive UI action; a centralized audit log covering every mutation across the UI and MCP; standardized creator/updater attribution with a data backfill for pre-existing rows; role-based delete authorization (org owner/admin vs. creator-or-assignee-only for everyone else); and a fixed privilege-escalation gap in team role management
+- **[v0.5.2 — Asset archive & attribution visibility](https://github.com/SylonZero/CodePlans/releases/tag/v0.5.2):** Asset delete replaced with a reversible archive/soft-delete tombstone — hidden from lists/pickers/Atlas but nothing referencing it is touched — plus `archive_asset`/`restore_asset` MCP tools disclosing reference counts; `createdById`/`updatedById` now exposed through the query layer (plans, tasks, work items, releases), closing a gap from v0.5.1 where attribution was backfilled but never surfaced to readers
+- **[v0.5.3 — Product archive & hardened authorization](https://github.com/SylonZero/CodePlans/releases/tag/v0.5.3):** Product hard-delete replaced with the same archive/soft-delete tombstone, the highest blast radius in the schema — nothing beneath a product (assets, plans, releases, work items, specs) is touched, it just stops resolving until restored; `archive_product`/`restore_product` MCP tools; typed-name confirmation with a full blast-radius breakdown in the UI; and a closed access-control gap where `updateAssetAction` had no check that the asset was actually accessible to the caller. Completes the deletion & audit initiative started in v0.5.1
+
+</details>
 
 See [`docs/app-spec.md`](docs/app-spec.md) for the full current state of the app, and [`docs/specs/design-spec-v3.md`](docs/specs/design-spec-v3.md) for the target design and detailed roadmap.
 
