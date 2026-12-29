@@ -54,7 +54,7 @@ function stubConnector(items: ExternalItem[]): Connector {
   return {
     provider: 'github',
     defaultStatusMap: { open: 'open', closed: 'resolved' },
-    listItems: async () => items,
+    listItems: async () => ({ items }),
   }
 }
 
@@ -221,7 +221,7 @@ describe('githubConnector', () => {
       vi.fn(async () => new Response(JSON.stringify(payload), { status: 200 })),
     )
 
-    const items = await githubConnector.listItems(
+    const { items } = await githubConnector.listItems(
       { token: 't' },
       { repo: 'acme/app' },
     )
@@ -272,7 +272,7 @@ describe('phase 5: milestone-linked plans & PR auto-linking', () => {
     return {
       provider: 'github',
       defaultStatusMap: { open: 'open', closed: 'resolved' },
-      listItems: async () => [],
+      listItems: async () => ({ items: [] }),
       listScopeItems: async () => scopeItems,
       fetchPullRequest: async () => 'merged',
       matchPrUrl: (config, url) => {

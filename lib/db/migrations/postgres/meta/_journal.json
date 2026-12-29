@@ -309,6 +309,13 @@
       "when": 1799300000000,
       "tag": "0043_record_proposals",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1799400000000,
+      "tag": "0044_sync_resume_from",
+      "breakpoints": true
     }
   ]
 }

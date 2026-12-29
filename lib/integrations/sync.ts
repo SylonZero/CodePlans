@@ -73,8 +73,9 @@ export async function runSync(
     )
   }
 
-  const since = integration.lastSyncAt ?? undefined
-  const externalItems = await connector.listItems({ token }, config, since)
+  // A run that stopped at its limit left a point to continue from.
+  const since = integration.syncResumeFrom ?? integration.lastSyncAt ?? undefined
+  const { items: externalItems, resumeFrom } = await connector.listItems({ token }, config, since)
   const syncConfig = { ...config, productId: config.productId }
   const logItem = (id: string, event: string, item: ExternalItem) => logSyncEvent(integration, id, event, item)
   const pendingEvents: Array<{ id: string; event: string; item: ExternalItem }> = []
@@ -121,7 +122,7 @@ export async function runSync(
     await notifySyncImports(integration, config.productId, imported)
   }
 
-  return { created, updated, unchanged, ...taskStats, prsUpdated, ...reconciled }
+  return { created, updated, unchanged, ...taskStats, prsUpdated, ...reconciled, ...(resumeFrom ? { resumeFrom } : {}) }
 }
 
 async function syncWorkItems(
@@ -480,7 +481,7 @@ export async function syncConnection(connectionId: string): Promise<SyncResult> 
     const [saved] = await db
       .update(integrations)
       .set({
-        ...(!result.error ? { lastSyncAt: new Date() } : {}),
+        ...(!result.error ? { lastSyncAt: new Date(), syncResumeFrom: result.resumeFrom ?? null } : {}),
         lastError: result.error ?? null,
         status: result.error ? 'error' : 'active',
         updatedAt: new Date(),

@@ -98,10 +98,10 @@ open, draft, merged or closed. Jira, Asana and Linear have no pull requests.
 
 ## Limits
 
-- GitHub and GitLab read up to 1,000 results per sync, starting with the ones
-  that changed longest ago. On GitHub, pull requests count toward that. In a
-  larger repository, the issues a first sync doesn't reach arrive only when they
-  next change.
+- GitHub and GitLab read up to about 1,000 results per sync, starting with the
+  ones that changed longest ago. On GitHub, pull requests count toward that. In
+  a larger repository, the connection says there is more to import: press
+  **Sync now** again, and it continues where it stopped.
 - GitHub, GitLab and Asana groups bring in the first 100 results of a
   milestone or section.
 - The check for deleted issues is skipped for a repository with 5,000 or more

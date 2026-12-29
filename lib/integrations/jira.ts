@@ -150,7 +150,7 @@ export const jiraConnector: Connector = {
 
   async listItems(auth, config, since) {
     const updated = since ? ` AND updated >= "${since.toISOString().slice(0, 16).replace('T', ' ')}"` : ''
-    return searchIssues(auth, config, `${projectClause(config)}${updated} ORDER BY updated DESC`)
+    return { items: await searchIssues(auth, config, `${projectClause(config)}${updated} ORDER BY updated DESC`) }
   },
 
   // Full id listing for the daily deleted-upstream check; moved issues leave the project.

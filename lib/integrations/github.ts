@@ -6,6 +6,7 @@ import type {
   ExternalScope,
   IntegrationConfig,
 } from './types'
+import { readChanges } from './paging'
 
 const API_BASE = 'https://api.github.com'
 
@@ -56,13 +57,10 @@ export const githubConnector: Connector = {
     closed: 'resolved',
   },
 
-  async listItems(auth: ConnectorAuth, config: IntegrationConfig, since?: Date): Promise<ExternalItem[]> {
+  async listItems(auth, config, since) {
     if (!config.repo) throw new Error('GitHub connection is missing config.repo (owner/name)')
 
-    const items: ExternalItem[] = []
-    let page = 1
-    // Bounded pagination: 10 pages × 100 = 1000 items per sync run.
-    while (page <= 10) {
+    const { entries, resumeFrom } = await readChanges<GitHubIssue>(since, (issue) => issue.number, async (from, page) => {
       const params = new URLSearchParams({
         state: 'all',
         per_page: '100',
@@ -70,7 +68,7 @@ export const githubConnector: Connector = {
         sort: 'updated',
         direction: 'asc',
       })
-      if (since) params.set('since', since.toISOString())
+      if (from) params.set('since', from.toISOString())
 
       const res = await fetch(`${API_BASE}/repos/${config.repo}/issues?${params}`, {
         headers: ghHeaders(auth),
@@ -78,18 +76,10 @@ export const githubConnector: Connector = {
       if (!res.ok) {
         throw new Error(`GitHub API ${res.status}: ${(await res.text()).slice(0, 200)}`)
       }
-
-      const batch = (await res.json()) as GitHubIssue[]
-      for (const issue of batch) {
-        if (issue.pull_request) continue // the issues API also returns PRs
-        items.push(mapIssue(issue))
-      }
-
-      if (batch.length < 100) break
-      page += 1
-    }
-
-    return items
+      return (await res.json()) as GitHubIssue[]
+    })
+    // The issues API also returns pull requests.
+    return { items: entries.filter((i) => !i.pull_request).map(mapIssue), resumeFrom }
   },
 
   // Full id listing for the daily deleted-upstream check. Deleted and

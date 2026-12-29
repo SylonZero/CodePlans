@@ -70,7 +70,7 @@ export const asanaConnector: Connector = {
   },
 
   async listItems(auth, config, since) {
-    return listProjectTasks(auth, config.repo!, since)
+    return { items: await listProjectTasks(auth, config.repo!, since) }
   },
 
   // Full id listing for the daily deleted-upstream check; tasks removed from the project drop out.

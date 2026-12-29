@@ -173,7 +173,7 @@ and never overwrites later native content on reruns. See the
 | `work_items` | Demand side: `type` feature/bug/enhancement/ux/tech_debt, `status` open/planned/in_progress/resolved/wont_do, `severity`, optional `assetId` + free-text `area`, one-level `parentId`, plus provenance columns |
 | `work_item_code_plans` | Many-to-many work item ↔ plan links (unique pair) |
 | `code_plan_assets` | Source of truth for plan targets; per-asset `branch`, `prUrl`, `prStatus` (none/draft/open/merged/closed), `notes` (unique plan+asset) |
-| `integrations` | Org-scoped connections: `provider`, credential = `token_encrypted` (AES-256-GCM, key from AUTH_SECRET — preferred) or `authRef` env-var name, `config` (repo, target productId, status/type maps), `status`, `lastSyncAt`, `lastError` |
+| `integrations` | Org-scoped connections: `provider`, credential = `token_encrypted` (AES-256-GCM, key from AUTH_SECRET — preferred) or `authRef` env-var name, `config` (repo, target productId, status/type maps), `status`, `lastSyncAt`, `syncResumeFrom` (set while a sync that stopped at its limit has more to read), `lastError` |
 | `sync_log` | Item-level events (native mutations + sync runs); drives the activity feed |
 | `api_keys` | MCP access: per-user hashed `cpk_` tokens (`keyHash` sha256, `keyPrefix` for display, `scope` read/review/author/write, soft revoke) |
 
@@ -216,6 +216,11 @@ How sync keeps provenance straight:
   `(connection, external id)`, it adopts an orphan with the same `source` and
   `external_url` in the target product (tasks: in the same plan), logging
   `relinked`, instead of inserting a duplicate.
+- **Large repositories.** A GitHub or GitLab sync stops after 10 requests of
+  100 results, least recently updated first (`lib/integrations/paging.ts`), or
+  later if a whole page shares one update time. When it stops, the last result's update time is saved in
+  `integrations.sync_resume_from` and the next sync reads from it instead of
+  `last_sync_at`.
 - **Deleted upstream.** Incremental syncs can't see deletions, so once a day
   per connection (`integrations.last_reconciled_at`) sync calls the
   connector's `listAllIds`. Missing items get `external_deleted = true`
@@ -545,7 +550,7 @@ Client component (`WorkItemsClient`) with:
 #### `/integrations` — Integrations
 Client component (`IntegrationsClient`) with:
 - Connection cards: provider icon, name, repo, mirrored count, last sync, status badge, surfaced `lastError`
-- "Sync now" → `syncIntegrationAction` (runs the pull-only sync engine; shows created/updated/unchanged)
+- "Sync now" → `syncIntegrationAction` (runs the pull-only sync engine; shows created/updated/unchanged, and whether there is more to import)
 - "New Connection" dialog: provider select (GitHub / GitLab / Jira / Asana / Linear), name, provider scope (repo, project path, Jira project key + site URL, Asana project GID, Linear team key), target product, and the credential — paste a token (stored encrypted) or name a server env var → `createIntegrationAction`. Cards show credential status (token stored / env ✓ / env missing ⚠) and an edit dialog (rename, re-scope, re-target, replace token — blank keeps current)
 - Delete with confirm (mirrored items are kept, stop syncing)
 - See [the issue tracker guide](guides/issue-trackers.md)

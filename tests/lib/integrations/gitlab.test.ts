@@ -29,7 +29,7 @@ describe('gitlabConnector.listItems', () => {
       },
     ])
 
-    const items = await gitlabConnector.listItems(auth, config)
+    const { items } = await gitlabConnector.listItems(auth, config)
     expect(items).toHaveLength(1)
     expect(items[0]).toMatchObject({
       externalId: '12',

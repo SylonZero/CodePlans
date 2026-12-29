@@ -6,6 +6,7 @@ import type {
   ExternalScope,
   IntegrationConfig,
 } from './types'
+import { readChanges } from './paging'
 
 const DEFAULT_BASE = 'https://gitlab.com'
 
@@ -73,11 +74,8 @@ export const gitlabConnector: Connector = {
     closed: 'resolved',
   },
 
-  async listItems(auth, config, since?: Date): Promise<ExternalItem[]> {
-    const items: ExternalItem[] = []
-    let page = 1
-    // Bounded pagination: 10 pages × 100 = 1000 items per sync run.
-    while (page <= 10) {
+  async listItems(auth, config, since) {
+    const { entries, resumeFrom } = await readChanges<GitLabIssue>(since, (issue) => issue.iid, async (from, page) => {
       const params = new URLSearchParams({
         state: 'all',
         per_page: '100',
@@ -85,18 +83,13 @@ export const gitlabConnector: Connector = {
         order_by: 'updated_at',
         sort: 'asc',
       })
-      if (since) params.set('updated_after', since.toISOString())
+      if (from) params.set('updated_after', from.toISOString())
 
       const res = await glFetch(auth, `${apiBase(config)}/projects/${projectPath(config)}/issues?${params}`)
       if (res.status === 404) throw new Error(`GitLab project not found: ${config.repo}`)
-
-      const batch = (await res.json()) as GitLabIssue[]
-      items.push(...batch.map(mapIssue))
-
-      if (batch.length < 100) break
-      page += 1
-    }
-    return items
+      return (await res.json()) as GitLabIssue[]
+    })
+    return { items: entries.map(mapIssue), resumeFrom }
   },
 
   // Full id listing for the daily deleted-upstream check (capped at 5000; null beyond).
