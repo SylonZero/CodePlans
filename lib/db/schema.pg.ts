@@ -114,6 +114,8 @@ export const integrations = pgTable('integrations', {
   config: jsonb('config').notNull().default({}),
   status: text('status').notNull().default('active'), // 'active' | 'paused' | 'error'
   lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
+  // Set while a sync that stopped at its limit has more to read; the next one starts here.
+  syncResumeFrom: timestamp('sync_resume_from', { withTimezone: true }),
   // Last full check for items deleted or moved out of scope upstream (sync.ts reconcile).
   lastReconciledAt: timestamp('last_reconciled_at', { withTimezone: true }),
   lastError: text('last_error'),

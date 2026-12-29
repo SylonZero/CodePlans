@@ -120,6 +120,8 @@ export const integrations = sqliteTable('integrations', {
   config: text('config', { mode: 'json' }).$type<Record<string, unknown>>().notNull().default({}),
   status: text('status').$type<IntegrationStatus>().notNull().default('active'),
   lastSyncAt: integer('last_sync_at', { mode: 'timestamp' }),
+  // Set while a sync that stopped at its limit has more to read; the next one starts here.
+  syncResumeFrom: integer('sync_resume_from', { mode: 'timestamp' }),
   // Last full check for items deleted or moved out of scope upstream (sync.ts reconcile).
   lastReconciledAt: integer('last_reconciled_at', { mode: 'timestamp' }),
   lastError: text('last_error'),

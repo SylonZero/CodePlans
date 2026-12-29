@@ -30,7 +30,7 @@ function connector(items: ExternalItem[], allIds?: Set<string> | null | (() => n
   return {
     provider: 'github',
     defaultStatusMap: { open: 'open', closed: 'resolved' },
-    listItems: async () => items,
+    listItems: async () => ({ items }),
     ...(allIds !== undefined ? { listAllIds: async () => (typeof allIds === 'function' ? allIds() : allIds) } : {}),
   }
 }
@@ -71,6 +71,16 @@ describe('which repo an item came from', () => {
     await runSync(await reload(conn.id), connector([issue(1)]))
     await updateIntegration(conn.id, { name: 'Renamed', config: { repo: 'ACME/other/', productId: F.productShared } })
     expect((await reload(conn.id)).name).toBe('Renamed')
+  })
+
+  it('starts from the beginning when an empty connection moves to another repo', async () => {
+    const conn = await makeIntegration()
+    const point = new Date('2026-07-01T00:00:00Z')
+    await d.update(integrations).set({ lastSyncAt: point, syncResumeFrom: point, lastReconciledAt: point }).where(eq(integrations.id, conn.id))
+    await updateIntegration(conn.id, { name: 'Renamed' })
+    expect(await reload(conn.id)).toMatchObject({ lastSyncAt: point, syncResumeFrom: point })
+    await updateIntegration(conn.id, { config: { repo: 'acme/other', productId: F.productShared } })
+    expect(await reload(conn.id)).toMatchObject({ lastSyncAt: null, syncResumeFrom: null, lastReconciledAt: null })
   })
 
   it('keeps settings the edit form does not show', async () => {

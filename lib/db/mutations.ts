@@ -1004,6 +1004,10 @@ export async function updateIntegration(id: string, data: UpdateIntegrationData,
         }
       } else if (integrationScopeChanged(before, next)) {
         await assertIntegrationScopeCanChange(existing)
+        // Where we got to in the old repository says nothing about the new one.
+        patch.lastSyncAt = null
+        patch.syncResumeFrom = null
+        patch.lastReconciledAt = null
       }
     }
   }

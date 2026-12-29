@@ -84,7 +84,7 @@ export const linearConnector: Connector = {
   async listItems(auth, config, since) {
     const filter: Record<string, unknown> = { team: { key: { eq: config.repo } } }
     if (since) filter.updatedAt = { gt: since.toISOString() }
-    return listIssues(auth, filter)
+    return { items: await listIssues(auth, filter) }
   },
 
   // Full id listing for the daily deleted-upstream check. Archived issues count

@@ -18,6 +18,13 @@ export type ExternalItem = {
   updatedAt: string // ISO
 }
 
+/** What one incremental read returned. */
+export type ItemBatch = {
+  items: ExternalItem[]
+  /** Set when the read stopped at its limit: read again from here for the rest. */
+  resumeFrom?: Date
+}
+
 export type ConnectorAuth = {
   /** Secret resolved from the env var named by the integration's authRef. */
   token: string
@@ -64,7 +71,7 @@ export interface Connector {
   /** Default mapping of raw provider states onto canonical statuses. */
   defaultStatusMap: Record<string, WorkItemStatus>
   /** Incremental pull of items in the connection's scope. */
-  listItems(auth: ConnectorAuth, config: IntegrationConfig, since?: Date): Promise<ExternalItem[]>
+  listItems(auth: ConnectorAuth, config: IntegrationConfig, since?: Date): Promise<ItemBatch>
   /**
    * Every item id currently in the connection's scope, used to mark mirrored
    * items deleted (or moved out of scope) upstream. Return null when the
@@ -111,5 +118,7 @@ export type SyncResult = {
   /** Items marked deleted / restored by the daily reconcile (absent when it didn't run). */
   markedDeleted?: number
   restored?: number
+  /** The run stopped at its limit; the next one continues from here. */
+  resumeFrom?: Date
   error?: string
 }

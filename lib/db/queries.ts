@@ -2045,6 +2045,8 @@ export type IntegrationSummary = {
   status: string
   credential: 'stored' | 'env_set' | 'env_missing' | 'none'
   lastSyncAt: string | null
+  /** The last sync stopped at its limit, so there is more to import. */
+  hasMoreToSync: boolean
   lastError: string | null
   mirroredCount: number
 }
@@ -2060,6 +2062,7 @@ export async function getIntegrations(orgId: string): Promise<IntegrationSummary
       config: integrations.config,
       status: integrations.status,
       lastSyncAt: integrations.lastSyncAt,
+      syncResumeFrom: integrations.syncResumeFrom,
       lastError: integrations.lastError,
       mirroredCount: sql<number>`(
         select CAST(count(*) AS INTEGER) from work_items where work_items.connection_id = integrations.id
@@ -2069,7 +2072,7 @@ export async function getIntegrations(orgId: string): Promise<IntegrationSummary
     .where(eq(integrations.organizationId, orgId))
     .orderBy(integrations.name)
 
-  return rows.map(({ tokenEncrypted, ...r }) => ({
+  return rows.map(({ tokenEncrypted, syncResumeFrom, ...r }) => ({
     ...r,
     config: (r.config ?? {}) as Record<string, unknown>,
     credential: tokenEncrypted
@@ -2080,6 +2083,7 @@ export async function getIntegrations(orgId: string): Promise<IntegrationSummary
           : ('env_missing' as const)
         : ('none' as const),
     lastSyncAt: r.lastSyncAt?.toISOString() ?? null,
+    hasMoreToSync: syncResumeFrom !== null,
   }))
 }
 

@@ -128,7 +128,9 @@ export function IntegrationsClient({
         setSyncMessage(`${name}: ${result.error}`)
       } else {
         setSyncMessage(
-          `${name}: ${result.created} created, ${result.updated} updated, ${result.unchanged} unchanged.`,
+          `${name}: ${result.created} created, ${result.updated} updated, ${result.unchanged} unchanged.${
+            result.resumeFrom ? ' There is more to import. Press Sync now again to continue.' : ''
+          }`,
         )
       }
     })
@@ -199,6 +201,11 @@ export function IntegrationsClient({
                         {conn.credential === 'stored' && ' · token stored'}
                         {conn.credential === 'env_set' && ` · env ${conn.authRef} ✓`}
                       </p>
+                      {conn.hasMoreToSync && (
+                        <p className="text-xs text-muted-foreground">
+                          More to import. Press Sync now to continue where the last sync stopped.
+                        </p>
+                      )}
                       {conn.credential === 'env_missing' && (
                         <p className="text-xs text-destructive">
                           ⚠ env var {conn.authRef} is not set on the server — sync and spec rendering will fail
