@@ -10,9 +10,9 @@ available, stop and tell the user to connect CodePlans first: create a key
 under **Settings → API Keys** and run
 `claude mcp add --transport http codeplans https://<your-codeplans>/api/mcp/mcp --header "Authorization: Bearer cpk_…"`.
 
-1. **Find the plan**: the one discussed, or `list_code_plans` for the product.
-   Rows with `stale` set look finished but were never closed
-   (`all_tasks_done`, or `release_shipped`); offer those first. Read the plan
+1. **Find the plan**: the one discussed, or `list_code_plans` for the product
+   with `fields: compact`. Rows with `stale` set look finished but were never
+   closed (`all_tasks_done`, or `release_shipped`); offer those first. Read the plan
    with `get_code_plan`.
 2. **Check it's really done.** Every target asset should have a merged PR
    (`update_plan_asset` with `prStatus: merged` where you can confirm it) and
@@ -20,6 +20,8 @@ under **Settings → API Keys** and run
    and ask how to proceed. Unfinished pieces can become work items
    (`create_work_item`) rather than blocking completion. A linked item with
    no tasks was never planned; ask whether it was really delivered.
+   If the plan was abandoned, not delivered, ASK and use `cancel_plan` instead,
+   put the reason on it with `add_comment`, and sort out the open items it lists.
 3. **Sort the linked work items.** `get_code_plan` lists them in
    `linkedWorkItems`. The ones still `open`, `planned` or `in_progress` keep
    counting as open after the plan completes unless you resolve them. Split
@@ -28,7 +30,7 @@ under **Settings → API Keys** and run
    finished it.
 4. **Draft what changed in the record.** The record says what each asset does
    today, as a list of core features (`capabilities`). For each asset with a
-   delivered `feature` or `enhancement`, read `get_asset_record` and the
+   delivered `feature` or `enhancement`, read `get_asset_record` (compact) and the
    merged changes, then draft one entry per delivered item in `recordChanges`:
    - `improve`, with the `capabilityId`: an existing core feature now does
      more. Prefer this whenever one already covers the area. Give a one-line

@@ -6,7 +6,7 @@
 [![Drizzle ORM](https://img.shields.io/badge/Drizzle_ORM-SQLite_%7C_Postgres-C5F74F?logo=drizzle&logoColor=black)](https://orm.drizzle.team)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-38BDF8?logo=tailwindcss&logoColor=white)](https://tailwindcss.com)
 [![CI](https://github.com/SylonZero/CodePlans/actions/workflows/test.yml/badge.svg)](https://github.com/SylonZero/CodePlans/actions/workflows/test.yml)
-[![MCP tools](https://img.shields.io/badge/MCP-93_tools-8B5CF6)](docs/guides/ai-agents.md)
+[![MCP tools](https://img.shields.io/badge/MCP-98_tools-8B5CF6)](docs/guides/ai-agents.md)
 [![Docs](https://img.shields.io/badge/Docs-GitHub_Pages-4ade80)](https://sylonzero.github.io/CodePlans)
 [![Deploy](https://img.shields.io/badge/Deploy-Railway_%7C_Fly.io_%7C_Docker-0B0D0E?logo=docker&logoColor=white)](docs/guides/deploying.md)
 
@@ -489,6 +489,7 @@ See the [CLI guide](docs/guides/cli.md).
 
 **Shipped.** The [release notes](https://github.com/SylonZero/CodePlans/releases) have every version in full.
 
+- **v0.7.31 — The whole record workflow over MCP:** read a product's record in one call, correct an earlier check, edit one spec section, cancel a plan, and see who can be assigned
 - **v0.7.29 — Restricted products stay private:** mentions, notifications, pickers and the activity feed follow who can open a product
 - **v0.7.25–v0.7.28 — A record that stays true** (see [asset history and record](docs/guides/asset-history.md#history-and-record)): core features with every delivery that built them, changes captured when a plan or release closes, and checks against the code that a person accepts
 - **v0.7.27 — The Wiki as a map** (see the [wiki guide](docs/guides/product-wiki.md)): a map of the product's assets, asset pages with core features and a work register, feature pages, and ⌘K

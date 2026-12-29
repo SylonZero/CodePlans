@@ -65,6 +65,7 @@ import {
   attachPlanToRelease,
   detachPlanFromRelease,
   setReleaseAsset,
+  removeReleaseAsset,
   createDesignNote,
   moveAsset,
 } from '@/lib/db/mutations'
@@ -77,8 +78,11 @@ import { RECORD_PROPOSAL_STATUSES, recordChangeInput, recordTextFields } from '@
 import { search, SEARCH_TYPES } from '@/lib/db/search'
 import { taskOwner } from '@/lib/db/plan-tasks'
 import { unplannedWorkItems } from '@/lib/task-groups'
-import { resolveAssigneeEmail } from '@/lib/mcp/users'
-import { paginate, compactWorkItem, compactSpec, DEFAULT_LIMIT, MAX_LIMIT } from '@/lib/mcp/list-shape'
+import { getCaller, resolveAssigneeEmail } from '@/lib/mcp/users'
+import { getProductRecord } from '@/lib/db/product-record'
+import { getProductAudience } from '@/lib/db/comments'
+import { OPEN_WORK_ITEM_STATUSES } from '@/lib/work-item-buckets'
+import { paginate, compactPlan, compactRecord, compactWorkItem, compactSpec, DEFAULT_LIMIT, MAX_LIMIT } from '@/lib/mcp/list-shape'
 import { TRIAGE_STATES, DECLINE_REASONS, IntakeError, importExternalWorkItems, triageWorkItem } from '@/lib/db/intake'
 
 const triageStateSchema = z.enum(TRIAGE_STATES as [TriageState, ...TriageState[]])
@@ -260,6 +264,15 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       if (data.status === 'archived') refuseAuthorMode('update_spec', extra, 'archive a spec')
       return json(await updateSpec(id, specUpdateInput.parse(data), uid(extra), 'agent', agent(extra).key))
     })
+    tool('update_spec_section', 'Change one section of a spec without sending the whole body. Read it with get_spec_section, then send its full new text through its subsections, starting with its heading. mode insert_after leaves that section alone and adds the text after it, as a new section. expectedVersion is the version you read; the edit is refused if the spec has moved on. Creates a new version like update_spec, so approvals of the old text go stale. Returns the new version and the slug, not the body.', {
+      id: z.string(), slug: z.string().describe('From get_spec_outline'), text: z.string().min(1).max(500_000).describe('Markdown, starting with the heading'),
+      mode: z.enum(['replace', 'insert_after']).default('replace'),
+      expectedVersion: z.number().int().positive(), changeSummary: z.string().trim().max(500).optional(),
+    }, async ({ id, ...edit }, extra) => {
+      requireWrite(extra)
+      const { updateSpecSection } = await import('@/lib/db/spec-diff')
+      return json(await updateSpecSection(id, uid(extra), edit, agent(extra).key))
+    })
     tool('supersede_spec', 'Replace an approach: create a new draft at v1, preserve provenance and associations, and mark the old spec superseded. Delivery receipts stay on the old spec.', {
       oldId: z.string(), newBody: z.string().max(500_000), title: z.string().optional(),
     }, async ({ oldId, newBody, title }, extra) => { requireWrite(extra); return json(await supersedeSpec(oldId, newBody, title, uid(extra), 'agent')) })
@@ -294,6 +307,8 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       return json(await diffSpec(id, uid(extra), { fromVersion, toVersion }))
     })
     // ── My Work & notifications ────────────────────────────────────────────
+    tool('whoami', "The person this API key belongs to: id, email, name, and the key's scope (read, review, author or write). Pass that email as ownerEmail, ownerEmails or assigneeEmail when work should be owned by or assigned to \"me\". For other people, see assignable in list_product_people.", {},
+      async (_args, extra) => json({ ...(await getCaller(uid(extra))), scope: canWriteKey(extra) ? 'write' : isAuthorKey(extra) ? 'author' : isReviewKey(extra) ? 'review' : 'read' }))
     tool('get_my_work', "What's waiting on the key owner, in the same bands as the My Work page: needsYou (each item has a verb, a reason it is theirs, a url and a speakable headline; review items also carry the review queue's section and rank, so get_my_work and get_review_queue agree), inFlight (tasks grouped by plan with the plan's specs, approval state and PR status; plans they own; specs they're writing) and watching. Start a session here. Optionally scope to one product; lens panels for their responsibilities are included. With `since` (an ISO timestamp, e.g. the checkedAt returned last session), rows in needsYou and watching are marked isNew or isChanged relative to it; every response carries checkedAt to pass back next time.", {
       productId: z.string().optional(),
       since: z.string().optional().describe('ISO timestamp: mark rows new or changed since it.'),
@@ -602,6 +617,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
         triageState: triageStateSchema.optional(),
         tag: z.string().optional().describe('Only items carrying this exact tag'),
         planId: z.string().optional(),
+        assetId: z.string().optional(),
         fields: z.enum(['compact', 'full']).default('compact'),
         limit: z.number().int().min(1).max(MAX_LIMIT).default(DEFAULT_LIMIT),
         cursor: z.string().optional(),
@@ -645,13 +661,22 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'list_code_plans',
-      'List code plans with progress, optionally filtered by product/status/type. A plan with `stale` set looks finished but is not completed (all_tasks_done: active with every task done; release_shipped: its release shipped): close it out with complete_plan.',
+      'List code plans with progress, optionally filtered by product/status/type. A plan with `stale` set looks finished but is not completed (all_tasks_done: active with every task done; release_shipped: its release shipped): close it out with complete_plan. fields: "compact" leaves out descriptions and returns { items, total, nextCursor }, a page at a time; use it unless you need every description. "full" (the default) returns one array of everything.',
       {
         productId: z.string().optional(),
         status: z.enum(['draft', 'active', 'completed', 'cancelled']).optional(),
         type: z.enum(['refactor', 'feature', 'improvement', 'bugfix']).optional(),
+        stale: z.boolean().optional().describe('true: only plans that look finished but are not completed'),
+        fields: z.enum(['compact', 'full']).default('full'),
+        limit: z.number().int().min(1).max(MAX_LIMIT).default(DEFAULT_LIMIT).describe('With compact'),
+        cursor: z.string().optional().describe('With compact'),
       },
-      async (filters, extra) => json(await getCodePlans(uid(extra), filters)),
+      async ({ stale, fields, limit, cursor, ...filters }, extra) => {
+        const plans = (await getCodePlans(uid(extra), filters)).filter((p) => stale === undefined || !!p.stale === stale)
+        if (fields !== 'compact') return json(plans)
+        const page = paginate(plans, { limit, cursor })
+        return json({ ...page, items: page.items.map(compactPlan) })
+      },
     )
 
     tool(
@@ -788,11 +813,12 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'list_product_people',
-      "Who holds which responsibility on a product: engineering managers, architects (optionally per area), contributors, and code owners derived from asset owners. Responsibilities route reviews and notifications; they don't grant permissions.",
+      "Who holds which responsibility on a product: engineering managers, architects (optionally per area), contributors, and code owners derived from asset owners. assignable lists everyone who can open the product, with the email to use as an owner, assignee or reviewer. Responsibilities route reviews and notifications; they don't grant permissions.",
       { productId: z.string() },
       async ({ productId }, extra) => {
         const { getProductPeople } = await import('@/lib/db/responsibilities')
-        return json(await getProductPeople(productId, uid(extra)))
+        const people = await getProductPeople(productId, uid(extra))
+        return json({ ...people, assignable: await getProductAudience(productId) })
       },
     )
 
@@ -863,11 +889,10 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
       async ({ ownerEmails, ...args }, extra) => {
         await requireWriteTo(extra, { productId: args.productId })
         await assertProductAccess(uid(extra), args.productId)
+        // An unknown address must fail before anything is created.
+        const ownerIds = ownerEmails && (await Promise.all(ownerEmails.map((e) => resolveAssigneeEmail(uid(extra), e))))
         const asset = await createAsset(args, { id: uid(extra), kind: 'agent' })
-        if (ownerEmails !== undefined) {
-          const ownerIds = await Promise.all(ownerEmails.map((e) => resolveAssigneeEmail(uid(extra), e)))
-          await setAssetOwners(asset.id, ownerIds, { id: uid(extra), kind: 'agent' })
-        }
+        if (ownerIds) await setAssetOwners(asset.id, ownerIds, { id: uid(extra), kind: 'agent' })
         return json(asset)
       },
     )
@@ -1065,6 +1090,25 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
         const { notifyPlanCompleted } = await import('@/lib/integrations/writeback')
         const commentsPosted = await notifyPlanCompleted(id)
         return json({ ...plan, commentsPosted, ...closeOutResult(closeOut) })
+      },
+    )
+
+    tool(
+      'cancel_plan',
+      'Cancel a draft or active code plan that will not be delivered. It keeps its tasks, links and history, unlike delete_code_plan, and activate_plan brings it back. Linked work items are left as they are: the result lists the open ones, to set back to open, link to another plan, or close. Ask the person first, and record why with add_comment on the plan. Not for a finished plan (complete_plan).',
+      { id: z.string() },
+      async ({ id }, extra) => {
+        await requireWriteTo(extra, { codePlanId: id })
+        const userId = uid(extra)
+        const plan = await getCodePlan(id, userId)
+        if (!plan) return json({ error: 'Plan not found or not accessible' })
+        if (plan.status === 'completed') return json({ error: 'This plan is completed, so its delivery is on record. It can\'t be cancelled.' })
+        if (plan.releaseId && (await getRelease(plan.releaseId, userId))?.status === 'shipped') return json({ error: 'This plan is in a shipped release. Complete it with complete_plan, or detach it first if it was not delivered.' })
+        const cancelled = plan.status === 'cancelled' ? plan : await updateCodePlan(id, { status: 'cancelled' }, { id: userId, kind: 'agent' })
+        const openLinkedWorkItems = (await getWorkItems(userId, { planId: id }))
+          .filter((i) => (OPEN_WORK_ITEM_STATUSES as readonly string[]).includes(i.status))
+          .map((i) => ({ id: i.id, title: i.title, status: i.status, otherPlans: i.linkedPlans.filter((p) => p.id !== id) }))
+        return json({ id, title: cancelled!.title, status: 'cancelled', openLinkedWorkItems })
       },
     )
 
@@ -1617,6 +1661,20 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
     )
 
     tool(
+      'remove_release_asset',
+      'Take an asset off a release that has not shipped, with its version stamp and notes. The asset itself and the release\'s plans are untouched.',
+      { releaseId: z.string(), assetId: z.string() },
+      async ({ releaseId, assetId }, extra) => {
+        await requireWriteTo(extra, { releaseId }, { assetId })
+        const release = await getRelease(releaseId, uid(extra))
+        if (!release) return json({ error: 'Release not found or not accessible' })
+        if (release.status === 'shipped') return json({ error: 'Shipped releases are read-only — reopen in the UI to correct.' })
+        const removed = await removeReleaseAsset(releaseId, assetId, { id: uid(extra), kind: 'agent' })
+        return json(removed ? { removed: true, releaseId, assetId } : { error: 'That asset is not on this release' })
+      },
+    )
+
+    tool(
       'get_asset_history',
       "An asset's timeline, newest first: releases that stamped versions on it, plans delivered to it (with branch/PR), work items resolved against it, tech-debt movement, and design notes. The asset's story — read this before making changes to understand how it evolved.",
       { assetId: z.string() },
@@ -1651,12 +1709,20 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'get_asset_record',
-      "An asset's living record of delivered reality: capabilities (what it does, shown in the app as Core features), known issues (open bugs/UX items), the debt register (open tech debt), and candidates (resolved feature work nobody has recorded, proposed or ruled out). Read this to learn what an asset actually does today — capabilities contain delivered or verified work. Each capability has deliveries, oldest first: the one that introduced it and any that improved it, each with its work item, plan, spec version and the plan's current release (check releaseStatus: it may not have shipped yet). pendingProposalCount is how many proposed changes wait for a person (list_record_proposals). activeSpecs is a separate intent section with currentVersion, deliveryState (not_started, in_flight or delivered, from the plans that create or revise the spec) and deliveredThroughVersion (the newest version delivered on this asset; null means no version was recorded, even when deliveryState is delivered).",
-      { assetId: z.string() },
-      async ({ assetId }, extra) => {
+      "An asset's living record of delivered reality: capabilities (what it does, shown in the app as Core features), known issues (open bugs/UX items), the debt register (open tech debt), and candidates (resolved feature work nobody has recorded, proposed or ruled out). Read this to learn what an asset actually does today — capabilities contain delivered or verified work. Each capability has deliveries, oldest first: the one that introduced it and any that improved it, each with its work item, plan, spec version and the plan's current release (check releaseStatus: it may not have shipped yet). pendingProposalCount is how many proposed changes wait for a person (list_record_proposals). activeSpecs is a separate intent section with currentVersion, deliveryState (not_started, in_flight or delivered, from the plans that create or revise the spec) and deliveredThroughVersion (the newest version delivered on this asset; null means no version was recorded, even when deliveryState is delivered). fields: \"compact\" keeps every active capability's text but only counts its deliveries and shows the latest, and lists removed ones by title; use it unless you need the full delivery history.",
+      { assetId: z.string(), fields: z.enum(['compact', 'full']).default('full') },
+      async ({ assetId, fields }, extra) => {
         const record = await getAssetRecord(assetId, uid(extra))
-        return json(record ?? { error: 'Asset not found or not accessible' })
+        if (!record) return json({ error: 'Asset not found or not accessible' })
+        return json(fields === 'compact' ? compactRecord(record) : record)
       },
+    )
+
+    tool(
+      'get_product_record',
+      "What a whole product does today, asset by asset: the titles of each asset's core features, and where its record needs attention. check on a core feature is checked, never_checked or changed_since_check; checkedCommits are the commits those checks read. unrecordedCount is delivered work nobody has recorded, pendingProposalCount the changes waiting for a person. Use it to find assets whose record is empty or unchecked, and to see which asset already covers a behaviour. Read one asset's text with get_asset_record.",
+      { productId: z.string() },
+      async ({ productId }, extra) => json((await getProductRecord(productId, uid(extra))) ?? { error: 'Product not found or not accessible' }),
     )
 
     tool(
@@ -1677,7 +1743,7 @@ export function registerTools(server: RegisterToolServer, toolset: Toolset = 'fu
 
     tool(
       'propose_record_changes',
-      "Propose changes to an asset's record (what it does today). Files pending proposals; nothing in the record changes until a person accepts. Read get_asset_record first and prefer improve over add. Kinds: add (new capability, from delivered workItemIds or, without any, from code: evidence.commit), improve (workItemIds made an existing capability better), update (its text is wrong), remove (the asset no longer does it), verify (read the code at evidence.commit and it is still true), no_change (workItemIds changed nothing about what the asset does). Results are per change: filed, already_pending, already_rejected (with the reason; send it again only with evidence from a newer commit), already_recorded (an update or remove also gets this when the text was already checked at evidence.commit; if a person asked for the change, send a summary and leave the commit out), or error.",
+      "Propose changes to an asset's record (what it does today). Files pending proposals; nothing in the record changes until a person accepts. Read get_asset_record first and prefer improve over add. Kinds: add (new capability, from delivered workItemIds or, without any, from code: evidence.commit), improve (workItemIds made an existing capability better), update (its text is wrong), remove (the asset no longer does it), verify (read the code at evidence.commit and it is still true), no_change (workItemIds changed nothing about what the asset does). Results are per change: filed, already_pending, already_rejected (with the reason; send it again only with evidence from a newer commit), already_recorded (an update or remove also gets this when the text was already checked at evidence.commit; if the check was wrong, send correctsCheck: true with evidence of what it missed; if a person asked for the change, send a summary and leave the commit out), or error.",
       {
         assetId: z.string(),
         codePlanId: z.string().optional().describe('The plan that delivered the work'),

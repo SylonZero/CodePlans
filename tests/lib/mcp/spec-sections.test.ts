@@ -172,6 +172,59 @@ describe('spec outline and section reads', () => {
   })
 })
 
+describe('whoami', () => {
+  it('answers any valid key through the real server', async () => {
+    const token = (await createApiKey(F.bob, 'bob read', 'read')).plaintext
+    expect(await callJson('whoami', {}, token)).toEqual({ id: F.bob, email: 'bob@test.local', name: 'Bob', scope: 'read' })
+    expect((await request({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'whoami', arguments: {} } })).status).toBe(401)
+  })
+})
+
+describe('update_spec_section', () => {
+  let bobWrite: string
+  let specId: string
+
+  beforeEach(async () => {
+    bobWrite = (await createApiKey(F.bob, 'bob write', 'write')).plaintext
+    specId = (await callJson('create_spec', { productId: F.productShared, title: 'Auth spec', body: V1, specType: 'feature' }, bobWrite)).id
+  })
+  const edit = (args: object, token = bobWrite) => call('update_spec_section', { id: specId, slug: 'auth', text: '## Auth\nNew auth text.', expectedVersion: 1, ...args }, token)
+  const body = async () => (await callJson('get_spec', { id: specId }, bobWrite)).body as string
+
+  it('replaces one section and leaves the rest exactly as it was', async () => {
+    const { text } = await edit({ changeSummary: 'New auth' })
+    expect(JSON.parse(text)).toEqual({ specId, title: 'Auth spec', status: 'draft', version: 2, previousVersion: 1, slug: 'auth', heading: 'Auth' })
+    expect(await body()).toBe(V1.replace('Old auth text.', 'New auth text.'))
+    const [latest] = await callJson('list_spec_revisions', { id: specId }, bobWrite)
+    expect(latest).toMatchObject({ version: 2, changeSummary: 'New auth' })
+  })
+
+  it('adds a section after another one, subsections included', async () => {
+    const { text } = await edit({ slug: 'context', mode: 'insert_after', text: '## Goals\nFast.' })
+    expect(JSON.parse(text)).toMatchObject({ version: 2, slug: 'goals' })
+    expect(await body()).toBe(V1.replace('No downtime.\n', 'No downtime.\n\n## Goals\nFast.\n'))
+  })
+
+  it('refuses a stale version, an unknown section, and text without the right heading', async () => {
+    for (const [args, message] of [
+      [{ expectedVersion: 2 }, 'now at version 1'], [{ slug: 'nope' }, 'No section "nope"'],
+      [{ text: 'New auth text.' }, 'start with its own heading'], [{ text: '# Auth\nText' }, 'Keep that level'],
+    ] as const) {
+      const { isError, text } = await edit(args)
+      expect(isError).toBe(true)
+      expect(text).toContain(message)
+    }
+    expect(await body()).toBe(V1)
+  })
+
+  it('refuses people without access and keys that only read', async () => {
+    const carol = (await createApiKey(F.carol, 'carol', 'write')).plaintext
+    const read = (await createApiKey(F.bob, 'bob read', 'read')).plaintext
+    for (const token of [carol, read]) expect((await edit({}, token)).isError).toBe(true)
+    expect(await body()).toBe(V1)
+  })
+})
+
 describe('diff_spec', () => {
   let bobWrite: string
   let aliceReview: string

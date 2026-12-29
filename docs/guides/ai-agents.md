@@ -40,7 +40,7 @@ the server and adds the CodePlans [agent skills](agent-skills.md):
 
 ## The tool catalog
 
-There are 93 tools.
+There are 98 tools.
 
 **Read** (any key):
 
@@ -51,10 +51,10 @@ There are 93 tools.
 | Demand & debt | `list_work_items` · `get_work_item` · `get_tech_debt_register` |
 | Plans & tasks | `list_code_plans` · `get_code_plan` |
 | Releases & history | `list_releases` · `get_release` · `get_asset_history` |
-| Asset record | `get_asset_record` · `list_record_proposals` |
+| Asset record | `get_product_record` · `get_asset_record` · `list_record_proposals` |
 | Specs | `get_spec` · `list_specs` · `list_spec_revisions` · `get_spec_revision` · `get_spec_outline` · `get_spec_section` · `diff_spec` |
 | People & reviews | `list_product_people` · `get_review` · `list_reviews` · `get_review_queue` · `list_comments` |
-| My work | `get_my_work` · `list_notifications` |
+| My work | `whoami` · `get_my_work` · `list_notifications` |
 
 **Write** (write-scope key):
 
@@ -63,12 +63,12 @@ There are 93 tools.
 | Model the graph | `create_product` · `update_product` · `create_asset` · `update_asset` · `move_asset` · `add_asset_dependency` · `remove_asset_dependency` |
 | Demand | `create_work_item` · `update_work_item` · `update_work_item_status` · `link_work_item_to_plan` · `unlink_work_item_from_plan` |
 | Outside reports | `import_work_items` · `import_github_issues` · `triage_work_item` |
-| Plans | `create_code_plan` · `update_code_plan` · `activate_plan` · `complete_plan` · `add_plan_asset` · `remove_plan_asset` · `update_plan_asset` |
+| Plans | `create_code_plan` · `update_code_plan` · `activate_plan` · `complete_plan` · `cancel_plan` · `add_plan_asset` · `remove_plan_asset` · `update_plan_asset` |
 | Tasks | `plan_work_item` · `create_task` · `update_task` · `update_task_status` · `reorder_tasks` |
-| Releases | `create_release` · `update_release` · `attach_plan_to_release` · `detach_plan_from_release` · `set_release_asset` · `ship_release` |
+| Releases | `create_release` · `update_release` · `attach_plan_to_release` · `detach_plan_from_release` · `set_release_asset` · `remove_release_asset` · `ship_release` |
 | History | `record_design_note` |
 | Asset record | `propose_record_changes` · `decide_record_proposals` · `graduate_work_item` |
-| Specs | `create_spec` · `update_spec` · `supersede_spec` · `link_spec` · `unlink_spec` |
+| Specs | `create_spec` · `update_spec` · `update_spec_section` · `supersede_spec` · `link_spec` · `unlink_spec` |
 | Collaboration | `add_comment` · `resolve_comment` · `request_review` |
 | Reviews (the key owner's own decisions) | `decide_review` · `approve_spec` · `add_reviewers` · `remove_reviewer` · `withdraw_review` |
 | Responsibilities | `assign_responsibility` · `remove_responsibility` |
@@ -92,8 +92,16 @@ preserved).
 `{ items, total, nextCursor }`. Rows are compact by default (no work item
 descriptions, no spec bodies); pass `fields: "full"` when you need them, and
 pass `nextCursor` back as `cursor` for the next page (default 50 rows, at most
-200). `list_work_items` also filters by `severity`, `tag`, `origin` and
-`triageState`.
+200). `list_work_items` also filters by `assetId`, `severity`, `tag`, `origin`
+and `triageState`. `list_code_plans` and `get_asset_record` answer in full by
+default; pass `fields: "compact"` to leave out plan descriptions and delivery
+histories. `list_code_plans` with `stale: true` returns only plans that look
+finished but were never completed.
+
+**People** — `whoami` returns the key owner's own email and the key's scope, for
+work that should be assigned to "me". `list_product_people` returns, in
+`assignable`, everyone who can open the product, with the address to pass as an
+owner, assignee or reviewer. Letter case in an address doesn't matter.
 
 ## Bringing in outside reports
 
@@ -138,7 +146,10 @@ starts with the context a senior teammate would have.
 current document and associations. `create_spec` stores a new document;
 `link_spec` connects it to assets, work items, and plans within the product.
 For a plan, declare `creates`, `revises`, or `references`. Use `update_spec`
-with `expectedVersion` for an edit, or `supersede_spec` for a new approach.
+with `expectedVersion` for an edit, or `supersede_spec` for a new approach. In a
+long spec, change one section at a time: read it with `get_spec_section`, then
+send its new text with `update_spec_section`, which can also add a section after
+an existing one.
 Imported git URLs are provenance; never replace native edits on a capture rerun.
 Specs created with `sourceType: git_import` start in review for a person to
 check; only a title or body edit creates a new version.
@@ -156,7 +167,9 @@ migrations). `reorder_tasks` sets the order.
 
 **While delivering a plan** — keep the record live: `update_task_status` as
 work lands, `update_plan_asset` to record branch/PR status, `create_work_item`
-(type `tech_debt`) for debt discovered along the way.
+(type `tech_debt`) for debt discovered along the way. If the plan won't be
+delivered after all, `cancel_plan` closes it, keeps its history, and lists the
+linked work items that are still open. `activate_plan` brings it back.
 
 **After completing a plan** — close the loop: `complete_plan` with
 `resolveLinkedWorkItems` (the ids of the work items the plan delivered, or
@@ -171,6 +184,12 @@ lineage. To revise a linked spec at the same time, provide `revisesSpecId`,
 `revisedSpecBody`, and optionally `expectedSpecVersion`; the note and revision
 commit together with cross-linked History events. Notes show an agent badge
 in the UI, attributed to the key's owner.
+
+**Learning what a product does today** — `get_product_record` lists every asset
+with the titles of its core features, and where each record needs attention:
+features never checked against the code or changed since, delivered items nobody
+has recorded, and changes waiting for a person. It is the quickest way to find
+the asset that already covers a behaviour.
 
 **Learning what an asset does today** — `get_asset_record` returns the
 capabilities register (each with the `deliveries` that introduced and improved
@@ -206,12 +225,15 @@ asset's code and files `verify`, `update`, `remove` and `add` changes, each with
 `evidence`: the `files`, the `commit` and a short `note`. Use the last commit
 that touched the asset's own paths. A short hash matches the full one. A change
 to text already checked at that commit comes back `already_recorded`, unless
-`changedSinceCheck` is set on the capability. See
+`changedSinceCheck` is set on the capability. If that check was wrong, send the
+`update` or `remove` with `correctsCheck: true`, the files, and a note on what the
+check missed. See
 [Checking the record](asset-history.md#checking-the-record-against-the-code).
 
 **At release time** — `create_release`, `attach_plan_to_release`,
 `set_release_asset` to stamp versions, `ship_release` (it warns if assets
-lack version stamps). `ship_release` takes the same `resolveLinkedWorkItems`
+lack version stamps). `remove_release_asset` takes a wrong stamp off before the
+release ships. `ship_release` takes the same `resolveLinkedWorkItems`
 argument and reports `openLinkedWorkItems` and any attached plans that are
 still draft or active. The release notes derive themselves from the work items
 the plans delivered.

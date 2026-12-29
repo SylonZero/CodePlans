@@ -13,13 +13,14 @@ under **Settings → API Keys** and run
 1. **Find or create the release**: `list_releases` for the product. Reuse an
    open (planned or in progress) release with the right name; otherwise
    `create_release` with `productId`, `name` and an optional `description`.
-2. **Attach plans**: `list_code_plans` for the product, then
+2. **Attach plans**: `list_code_plans` for the product (`fields: compact`), then
    `attach_plan_to_release` for each plan this release delivers. A plan
    ships in at most one release. Confirm the list with the user when it isn't
    obvious.
 3. **Stamp versions**: for each asset the release changes,
    `set_release_asset` with `releaseId`, `assetId` and `version` (read it from
    the package manifest, tag or changelog), plus optional `notes`.
+   `remove_release_asset` takes off an asset the release doesn't change.
 4. **Review**: `get_release` shows the attached plans and the work items they
    deliver; the release notes derive from those. Show the user and point out
    assets without a version stamp, plans that aren't completed, and work

@@ -26,6 +26,7 @@ export type ToolExtra = { authInfo?: { scopes?: string[]; extra?: Record<string,
 export const TOOL_SCOPES: Record<string, ToolScope> = {
   create_spec: 'write',
   update_spec: 'write',
+  update_spec_section: 'write',
   supersede_spec: 'write',
   link_spec: 'write',
   unlink_spec: 'write',
@@ -35,6 +36,7 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
   get_spec_outline: 'read',
   get_spec_section: 'read',
   diff_spec: 'read',
+  whoami: 'read',
   get_my_work: 'read',
   list_notifications: 'read',
   mark_notifications_done: 'review',
@@ -81,6 +83,7 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
   update_code_plan: 'write',
   activate_plan: 'write',
   complete_plan: 'write',
+  cancel_plan: 'write',
   delete_code_plan: 'write',
   add_plan_asset: 'write',
   remove_plan_asset: 'write',
@@ -110,9 +113,11 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
   attach_plan_to_release: 'write',
   detach_plan_from_release: 'write',
   set_release_asset: 'write',
+  remove_release_asset: 'write',
   get_asset_history: 'read',
   record_design_note: 'write',
   get_asset_record: 'read',
+  get_product_record: 'read',
   graduate_work_item: 'write',
   propose_record_changes: 'write',
   list_record_proposals: 'read',
@@ -124,7 +129,7 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
  * and editing specs, assets, plans, tasks and work items, plus discussion and
  * the owner's own notification state. Default-deny: anything not listed here
  * (deciding or approving reviews, deleting, archiving, restoring, activating,
- * completing, superseding, graduating, deciding record proposals, moving, importing, product setup,
+ * completing, cancelling, superseding, graduating, deciding record proposals, moving, importing, product setup,
  * responsibilities and every release tool) is refused, and so is any tool
  * registered tomorrow until someone adds it here on purpose.
  *
@@ -145,6 +150,7 @@ export const AUTHOR_TOOLS: ReadonlySet<string> = new Set([
   // Specs
   'create_spec',
   'update_spec',
+  'update_spec_section',
   'link_spec',
   'unlink_spec',
   // Assets

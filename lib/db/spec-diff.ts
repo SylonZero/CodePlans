@@ -1,9 +1,10 @@
 import { and, desc, eq } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { reviewDecisions, reviews } from '@/lib/db/schema'
-import { getSpec, getSpecRevision } from './specs'
+import { getSpec, getSpecRevision, updateSpec } from './specs'
+import type { ApiKeyRef } from './attribution'
 import { listComments, type CommentThread } from './comments'
-import { diffSpecBodies, parseSpecSections, sectionSlugForAnchor, type DiffHunk, type DiffSection } from '@/lib/spec-sections'
+import { diffSpecBodies, editSection, parseSpecSections, sectionSlugForAnchor, type SectionEdit, type SpecSection, type DiffHunk, type DiffSection } from '@/lib/spec-sections'
 
 /** The last version this person approved, else the last version they decided on. */
 export async function lastDecidedVersion(specId: string, userId: string): Promise<{ version: number; decision: string } | null> {
@@ -96,17 +97,41 @@ export type SectionRead = {
   comments: CommentThread[]
 }
 
+function requireSection(sections: SpecSection[], slug: string, version: number) {
+  const section = sections.find((s) => s.slug === slug)
+  if (section) return section
+  const known = sections.length ? ` Sections: ${sections.map((s) => s.slug).join(', ')}` : ' This spec has no headings.'
+  throw new Error(`No section "${slug}" in version ${version}.${known}`)
+}
+
+export type SectionEditResult = { specId: string; title: string; status: string; version: number; previousVersion: number; slug: string; heading: string }
+
+/**
+ * Change one section of a spec's current version, as an agent. The version
+ * that was read is required: slugs and text are only right for that version.
+ */
+export async function updateSpecSection(
+  specId: string, userId: string,
+  edit: { slug: string; text: string; mode: SectionEdit; expectedVersion: number; changeSummary?: string }, key?: ApiKeyRef,
+): Promise<SectionEditResult> {
+  const spec = await getSpec(specId, userId)
+  if (spec.version !== edit.expectedVersion) throw new Error(`This spec is now at version ${spec.version}. Read the section again before changing it.`)
+  const { body, line } = editSection(spec.body, requireSection(parseSpecSections(spec.body), edit.slug, spec.version), edit.text, edit.mode)
+  const updated = await updateSpec(specId, { body, expectedVersion: edit.expectedVersion, changeSummary: edit.changeSummary }, userId, 'agent', key)
+  const written = parseSpecSections(body).find((s) => s.startLine === line)!
+  return {
+    specId, title: updated.title, status: updated.status, version: updated.version, previousVersion: spec.version,
+    slug: written.slug, heading: written.heading,
+  }
+}
+
 /** One section's text, through its subsections, plus the open comment threads anchored to it. */
 export async function getSpecSection(specId: string, userId: string, slug: string, version?: number): Promise<SectionRead> {
   const spec = await getSpec(specId, userId)
   const v = version ?? spec.version
   const body = await bodyAt(specId, userId, v, spec)
   const sections = parseSpecSections(body)
-  const section = sections.find((s) => s.slug === slug)
-  if (!section) {
-    const known = sections.length ? ` Sections: ${sections.map((s) => s.slug).join(', ')}` : ' This spec has no headings.'
-    throw new Error(`No section "${slug}" in version ${v}.${known}`)
-  }
+  const section = requireSection(sections, slug, v)
   const threads = await listComments('spec', specId, userId)
   const comments = openThreads(threads).filter((t) => sectionSlugForAnchor(t.anchor ?? {}, sections) === slug)
   return {

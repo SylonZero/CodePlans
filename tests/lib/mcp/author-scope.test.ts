@@ -106,6 +106,9 @@ describe('an author-scoped key on the full path', () => {
     const spec = await run('create_spec', { productId: F.productShared, title: 'Author spec', body: 'Body', specType: 'feature' })
     const revised = await run('update_spec', { id: spec.id, body: 'Body, revised', status: 'in_review' })
     expect(revised.version).toBe(2)
+    await run('update_spec', { id: spec.id, body: '## Scope\n\nBody' })
+    const section = await run('update_spec_section', { id: spec.id, slug: 'scope', text: '## Scope\n\nEdited', expectedVersion: 3 })
+    expect(section.version).toBe(4)
     const link = await run('link_spec', { specId: spec.id, targetType: 'asset', targetId: F.assetApi })
     await run('unlink_spec', { specLinkId: link.id })
 

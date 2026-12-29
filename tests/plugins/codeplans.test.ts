@@ -30,7 +30,8 @@ function frontmatter(text: string): Record<string, string> {
 // Backticked snake_case words that start with a verb some registered tool starts with, so a
 // misspelled tool is caught while enum values such as `tech_debt` are left alone.
 const verbs = [...new Set([...registeredTools].filter((t) => t.includes('_')).map((t) => t.split('_')[0]))]
-const TOOL_LIKE = new RegExp(`\`((?:${verbs.join('|')})_[a-z_]+|search)[\`(]`, 'g')
+const oneWord = [...registeredTools].filter((t) => !t.includes('_'))
+const TOOL_LIKE = new RegExp(`\`((?:${verbs.join('|')})_[a-z_]+|${oneWord.join('|')})[\`(]`, 'g')
 
 describe('codeplans plugin', () => {
   it('finds the MCP tools in the route', () => {

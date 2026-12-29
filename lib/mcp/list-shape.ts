@@ -1,7 +1,8 @@
 // Response shape for MCP list tools (spec: External Intake & Triage §8.5 M1).
 // Full objects for every row overflow an agent's context (75 KB for 15
 // specs), so lists return a compact projection by default, a page at a time.
-import type { WorkItemWithContext } from '@/lib/db/queries'
+import type { AssetRecord, WorkItemWithContext } from '@/lib/db/queries'
+import type { CodePlan } from '@/lib/types'
 
 export const DEFAULT_LIMIT = 50
 export const MAX_LIMIT = 200
@@ -53,4 +54,44 @@ export function compactWorkItem(w: WorkItemWithContext) {
 export function compactSpec<S extends { body?: string; links?: { targetType: string; targetId: string }[] }>(spec: S) {
   const { body, links, ...rest } = spec
   return { ...rest, bodyLength: body?.length ?? 0, linkCount: links?.length ?? 0 }
+}
+
+/** Plans without their description (fetch one with get_code_plan). */
+export function compactPlan(p: CodePlan & { productName: string }) {
+  return {
+    id: p.id,
+    title: p.title,
+    type: p.type,
+    status: p.status,
+    product: p.productName,
+    taskCount: p.taskCount,
+    completedTaskCount: p.completedTaskCount,
+    ...(p.unplannedWorkItemCount ? { unplannedWorkItemCount: p.unplannedWorkItemCount } : {}),
+    targetAssetIds: p.targetAssetIds,
+    ...(p.releaseId ? { releaseId: p.releaseId, releaseName: p.releaseName, releaseStatus: p.releaseStatus } : {}),
+    ...(p.deadline ? { deadline: p.deadline } : {}),
+    ...(p.stale ? { stale: p.stale } : {}),
+    updatedAt: p.updatedAt,
+  }
+}
+
+/** An asset record with each delivery history reduced to its length and latest entry. */
+export function compactRecord(r: AssetRecord) {
+  const item = ({ id, title, type, status, severity }: AssetRecord['debt'][number]) => ({ id, title, type, status, severity })
+  return {
+    ...r,
+    capabilities: r.capabilities.filter((c) => c.status === 'active').map((c) => {
+      const last = c.deliveries.at(-1)
+      return {
+        id: c.id, title: c.title, description: c.description, ...(c.area ? { area: c.area } : {}), revision: c.revision,
+        ...(c.verifiedAt ? { verifiedAt: c.verifiedAt, verifiedCommit: c.verifiedCommit } : {}),
+        ...(c.changedSinceCheck ? { changedSinceCheck: true } : {}),
+        deliveryCount: c.deliveries.length,
+        ...(last ? { lastDelivery: { summary: last.summary, workItemId: last.workItemId, releaseName: last.releaseName, releaseStatus: last.releaseStatus } } : {}),
+      }
+    }),
+    removed: r.capabilities.filter((c) => c.status === 'removed').map((c) => ({ id: c.id, title: c.title })),
+    knownIssues: r.knownIssues.map(item),
+    debt: r.debt.map(item),
+  }
 }

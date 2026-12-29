@@ -121,4 +121,5 @@ of them sets the date shown as **Checked**, here and on the feature's
 whether it changed since.
 
 Running the check again on the same code files nothing new, so it is safe to
-repeat. CodePlans doesn't read your repository itself; the agent does.
+repeat. The exception is a check that got something wrong: the agent can file a
+correction for the same commit, with a note on what was missed. CodePlans doesn't read your repository itself; the agent does.
