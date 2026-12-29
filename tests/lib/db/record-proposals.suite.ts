@@ -189,6 +189,31 @@ export function recordProposalsSuite(label: string) {
       expect(await s.propose({ ...update, evidence: { commit: 'ffffffff' } })).toMatchObject({ outcome: 'filed' })
     })
 
+    it('files a correction of a check at the same commit, once, with evidence', async () => {
+      const s = await seed()
+      const cap = await s.capability('Search')
+      const evidence = { commit: 'c1c1c1c', files: ['src/search.ts'], note: 'The limit is 50, not 100.' }
+      await s.accept((await s.propose({ kind: 'verify', capabilityId: cap.id, evidence: { commit: evidence.commit } })).proposalId!)
+      const fix: RecordChange = { kind: 'update', capabilityId: cap.id, description: 'Returns up to 50.', summary: 'Wrong limit', evidence }
+      expect(await s.propose(fix)).toMatchObject({ outcome: 'already_recorded' })
+
+      // It has to say what the check missed, and only corrects text.
+      for (const partial of [{ commit: evidence.commit }, { ...evidence, note: undefined }, { ...evidence, files: [] }, { ...evidence, commit: undefined }]) {
+        expect(await s.propose({ ...fix, correctsCheck: true, evidence: partial })).toMatchObject({ outcome: 'error', error: expect.stringContaining('what the last check missed') })
+      }
+      expect(await s.propose({ kind: 'verify', capabilityId: cap.id, evidence, correctsCheck: true })).toMatchObject({ outcome: 'error', error: expect.stringContaining('update or remove') })
+
+      const filed = await s.propose({ ...fix, correctsCheck: true })
+      expect(filed).toMatchObject({ outcome: 'filed' })
+      expect(await s.propose({ ...fix, correctsCheck: true })).toMatchObject({ outcome: 'already_pending', proposalId: filed.proposalId })
+      await s.reject(filed.proposalId!, 'It is 100 for admins')
+      expect(await s.propose({ ...fix, correctsCheck: true })).toMatchObject({ outcome: 'already_rejected', reason: 'It is 100 for admins' })
+
+      const removal = await s.propose({ kind: 'remove', capabilityId: cap.id, summary: 'Never existed', evidence, correctsCheck: true })
+      expect(await s.accept(removal.proposalId!)).toMatchObject({ outcome: 'accepted' })
+      expect((await s.read()).capabilities[0].status).toBe('removed')
+    })
+
     it('counts an improvement as a check only when its text was written from the code', async () => {
       const s = await seed()
       const cap = await s.capability('Export')

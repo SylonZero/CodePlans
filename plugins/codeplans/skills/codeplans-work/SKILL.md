@@ -17,7 +17,8 @@ steps, in order. A code plan delivers one or more work items.
 
 1. **Find the work.** `get_work_item` or `get_code_plan` if you have an id;
    otherwise `search`, then `list_work_items` for the product. If nothing
-   matches, file it with `create_work_item`, titled as the outcome wanted. If
+   matches, file it with `create_work_item`, titled as the outcome wanted. To
+   put it in the user's name, pass the email from `whoami` as `ownerEmail`. If
    someone is already on it (tasks in progress, or an active plan with an
    open PR), tell the user before going on.
 2. **Load the context** for the assets it touches: follow

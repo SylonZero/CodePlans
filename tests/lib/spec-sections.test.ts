@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  PREAMBLE_SLUG, diffSpecBodies, headingSlug, parseSpecSections, preambleOf, sectionSlugForAnchor,
+  PREAMBLE_SLUG, diffSpecBodies, editSection, headingSlug, parseSpecSections, preambleOf, sectionSlugForAnchor,
 } from '@/lib/spec-sections'
 
 const BODY = `# Title
@@ -161,5 +161,32 @@ Ship it.`
     expect(sections.every((s) => s.change === 'unchanged')).toBe(true)
     expect(hunks).toEqual([])
     expect(truncated).toBe(false)
+  })
+})
+
+describe('editSection', () => {
+  const edit = (body: string, slug: string, text: string, mode: 'replace' | 'insert_after' = 'replace') =>
+    editSection(body, parseSpecSections(body).find((s) => s.slug === slug)!, text, mode).body
+
+  it('takes a section through its subsections, and ignores headings inside code fences', () => {
+    const body = '# T\n\n## A\n```\n## not a heading\n```\n### A1\ntext\n\n## B\nb'
+    expect(edit(body, 'a', '## A\nnew')).toBe('# T\n\n## A\nnew\n\n## B\nb')
+  })
+
+  it('edits the section meant when two headings read the same', () => {
+    const body = '## Notes\none\n\n## Notes\ntwo\n'
+    const second = parseSpecSections(body)[1]
+    expect(editSection(body, second, '## Notes\n2', 'replace')).toEqual({ body: '## Notes\none\n\n## Notes\n2\n', line: 3 })
+  })
+
+  it('adds after the last section, with and without a final newline', () => {
+    expect(edit('## A\na', 'a', '## B\nb', 'insert_after')).toBe('## A\na\n\n## B\nb')
+    expect(edit('## A\na\n', 'a', '## B\nb', 'insert_after')).toBe('## A\na\n\n## B\nb\n')
+  })
+
+  it('changes nothing when a section is replaced with itself', () => {
+    const body = '# T\nintro\n\n## A\na\n\n## B\nb\n'
+    expect(edit(body, 'a', '## A\na')).toBe(body)
+    expect(edit(body, 'b', '## B\nb')).toBe(body)
   })
 })

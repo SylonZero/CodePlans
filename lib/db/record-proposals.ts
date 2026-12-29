@@ -121,6 +121,12 @@ async function checkChange(scope: RecordScope, change: RecordChange): Promise<Ch
   if ((change.kind === 'update' || change.kind === 'remove') && !evidence.note && !evidence.commit && !evidence.files?.length && !change.summary) {
     throw new RecordChangeError(`${change.kind} needs a reason: a summary or evidence.`)
   }
+  if (change.correctsCheck) {
+    if (change.kind !== 'update' && change.kind !== 'remove') throw new RecordChangeError('correctsCheck only goes with update or remove.')
+    if (!evidence.commit || !evidence.files?.length || !evidence.note) {
+      throw new RecordChangeError('correctsCheck needs evidence: the commit, the files that show it, and a note on what the last check missed.')
+    }
+  }
   await checkSpec(change.specId, itemIds)
   return { change, assetId, itemIds, itemTitle: itemIds.length ? items.find((i) => i.id === itemIds[0])!.title : undefined, capability }
 }
@@ -144,7 +150,7 @@ async function repeatOf(c: CheckedChange): Promise<Omit<RecordChangeResult, 'ind
   if (proposed) return pending({ id: proposed })
 
   // This text was already checked at this commit, and nothing has changed it since.
-  if (capability && change.kind !== 'improve' && sameCommit(capability.verifiedCommit, change.evidence?.commit) && !changedSinceCheck(capability)) {
+  if (capability && change.kind !== 'improve' && !change.correctsCheck && sameCommit(capability.verifiedCommit, change.evidence?.commit) && !changedSinceCheck(capability)) {
     return { outcome: 'already_recorded', capabilityId: capability!.id, title: capability!.title }
   }
   const newCapability = change.kind === 'add' && !itemIds.length

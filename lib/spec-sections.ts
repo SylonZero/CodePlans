@@ -29,7 +29,7 @@ export type SpecSection = {
 }
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})/
-const ATX = /^\s{0,3}(#{1,6})[ \t]+(.*)$/
+const ATX = /^\s{0,3}(#{1,6})[ \t]+(.*?)\r?$/
 const CLOSING_HASHES = /[ \t]+#+[ \t]*$/
 
 /** GitHub-style heading slug, numbered when the same heading repeats. */
@@ -85,6 +85,30 @@ export function parseSpecSections(body: string): SpecSection[] {
       lineCount: fullEndLine - h.line,
     }
   })
+}
+
+export type SectionEdit = 'replace' | 'insert_after'
+
+/**
+ * Replace a section (its heading through its subsections) or add text right
+ * after it. The text starts with its own heading, so a section can be renamed
+ * but not silently merged into the one before it. Everything else in the body
+ * stays exactly as it was. `line` is where the new text starts.
+ */
+export function editSection(body: string, section: SpecSection, text: string, mode: SectionEdit): { body: string; line: number } {
+  const next = text.trim().split('\n')
+  const heading = next[0].match(ATX)
+  if (!heading) throw new Error('The text must start with its own heading, e.g. "## Rollout".')
+  if (mode === 'replace' && heading[1].length !== section.level) {
+    throw new Error(`"${section.heading}" is a level ${section.level} heading. Keep that level (${'#'.repeat(section.level)}) when replacing it.`)
+  }
+  const lines = body.split('\n')
+  const before = lines.slice(0, mode === 'replace' ? section.startLine : section.fullEndLine)
+  const after = lines.slice(section.fullEndLine)
+  if (before.length && before[before.length - 1].trim()) before.push('')
+  // A blank line before the next heading, or the final newline the body had.
+  if (after.length || body.endsWith('\n')) next.push('')
+  return { body: [...before, ...next, ...after].join('\n'), line: before.length }
 }
 
 /** Text before the first heading; empty when the body starts with a heading. */

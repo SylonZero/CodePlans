@@ -1,6 +1,6 @@
 ## CodePlans App Spec
 
-> **Status:** how the app works as of **v0.7.30** (2026-12). For how to use
+> **Status:** how the app works as of **v0.7.31** (2026-12). For how to use
 > each part, see the [guides](guides/). For every table, see the
 > [database reference](db-diagrams/database-schemas-current.md). The reasoning
 > behind the design is in [design-spec-v3](specs/design-spec-v3.md) and the

@@ -47,6 +47,11 @@ body; a git URL is only provenance.
   read, so a concurrent edit is rejected rather than overwritten. Changing
   the title or body creates a new version, and approvals of the old text go
   stale.
+- **One section of a long spec**: read it with `get_spec_section`, then
+  `update_spec_section` with its full new text, starting with the heading, and
+  the `version` you read as `expectedVersion`. `mode: insert_after` adds a new
+  section after that one instead. Each call makes a new version, so change many
+  sections with one `update_spec`.
 - **New approach**: `supersede_spec` with `oldId` and `newBody`. It creates a
   new draft, carries the associations over, and marks the old spec
   superseded.

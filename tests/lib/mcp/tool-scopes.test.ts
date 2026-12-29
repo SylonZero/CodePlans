@@ -77,7 +77,7 @@ describe('the author scope', () => {
   // and what it never may.
   const allowed = [
     'add_comment', 'resolve_comment', 'mark_notifications_done', 'snooze_notifications', 'defer_review_item', 'undefer_review_item',
-    'create_spec', 'update_spec', 'link_spec', 'unlink_spec',
+    'create_spec', 'update_spec', 'update_spec_section', 'link_spec', 'unlink_spec',
     'create_asset', 'update_asset', 'add_asset_dependency', 'remove_asset_dependency',
     'create_code_plan', 'update_code_plan', 'add_plan_asset', 'update_plan_asset', 'remove_plan_asset',
     'plan_work_item', 'create_task', 'reorder_tasks', 'update_task', 'update_task_status',
@@ -89,10 +89,10 @@ describe('the author scope', () => {
     'decide_review', 'approve_spec', 'withdraw_review', 'add_reviewers', 'remove_reviewer',
     'delete_code_plan', 'delete_task', 'delete_work_item', 'delete_release',
     'archive_product', 'archive_asset', 'restore_product', 'restore_asset',
-    'activate_plan', 'complete_plan', 'supersede_spec', 'graduate_work_item', 'decide_record_proposals', 'move_asset',
+    'activate_plan', 'complete_plan', 'cancel_plan', 'supersede_spec', 'graduate_work_item', 'decide_record_proposals', 'move_asset',
     'import_work_items', 'import_github_issues', 'create_product', 'update_product',
     'assign_responsibility', 'remove_responsibility',
-    'create_release', 'update_release', 'ship_release', 'attach_plan_to_release', 'detach_plan_from_release', 'set_release_asset',
+    'create_release', 'update_release', 'ship_release', 'attach_plan_to_release', 'detach_plan_from_release', 'set_release_asset', 'remove_release_asset',
   ]
 
   it('allows exactly the authoring set beyond read tools', () => {

@@ -50,6 +50,8 @@ export const recordChangeInput = z.object({
   assetId: z.string().optional().describe('Only for an add with no work items'),
   ...recordTextFields,
   evidence: recordEvidenceInput.optional(),
+  correctsCheck: z.boolean().optional()
+    .describe('With update or remove: the last check at this same commit got it wrong. Needs evidence with the commit, the files and a note on what the check missed. Not for rewording text that is true'),
 })
 export type RecordChange = z.infer<typeof recordChangeInput>
 

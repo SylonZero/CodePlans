@@ -48,7 +48,7 @@ export const TOOLSET_INSTRUCTIONS: Record<Toolset, string> = {
   ].join(' '),
   full: [
     'You act as this API key owner, on their CodePlans workspace.',
-    'Start with get_my_work or get_review_queue. Prefer compact lists (list_work_items, list_code_plans, list_specs) before fetching single records, and use search when you only have a name.',
+    'Start with get_my_work or get_review_queue. Prefer compact lists (list_work_items, list_specs, list_code_plans with fields compact, get_product_record for what a product does today) before fetching single records, and use search when you only have a name. whoami gives the owner\'s own email, for assigning work to them.',
     'Fetch bodies only for the item you are working on.',
     'Before working on a work item, plan it as ordered tasks, at least one, with plan_work_item; then update each task as you go.',
     'Record a decision only when the person has explicitly stated it, and pass expectedVersion when you do.',

@@ -11,7 +11,8 @@ a key from **Settings → API Keys**.
 
 1. **Identify the assets.** Match the folders you're about to change against
    asset `repoPath`s: `list_products`, then `get_product`. `search` finds an
-   asset, plan or work item by name.
+   asset, plan or work item by name. `get_product_record` shows what every asset
+   does in titles, when you don't know which one covers a behaviour.
 2. **Read each asset's story:**
    - `get_asset`: owners, dependency edges in both directions (who depends on
      it is your blast radius), and the plans touching it now.
@@ -24,8 +25,8 @@ a key from **Settings → API Keys**.
      is null, `deliveryState` says whether the work was delivered. Trust the
      code over a capability with no `verifiedAt`, or with `changedSinceCheck`.
    - `get_tech_debt_register` for the product: what's known to be rotten.
-3. **Check for work in flight**: `list_code_plans` for the product, and
-   `list_work_items` with `status: in_progress`. If an active plan or an item
+3. **Check for work in flight**: `list_code_plans` for the product with
+   `fields: compact`, and `list_work_items` with the `assetId`. If an active plan or an item
    already covers this change, use it rather than starting a parallel effort,
    and read it with `get_code_plan` or `get_work_item` to see which tasks are
    done.

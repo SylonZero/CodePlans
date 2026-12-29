@@ -17,8 +17,9 @@ asset at a time.
 ## 1. Pick the asset and find its code
 
 - Take the asset the user named, or match the current folder to an asset's
-  `repoPath` with `get_product`. If they asked for a whole product, start with
-  the assets whose records are empty or were never checked.
+  `repoPath` with `get_product`. If they asked for a whole product, call
+  `get_product_record` and start with the assets that have no `coreFeatures`,
+  then those with ones that are `never_checked` or `changed_since_check`.
 - `get_asset` gives `repositoryUrl` and `repoPath`. Check that this checkout is
   that repository. If the code isn't here, say so and stop; never check a
   record from memory, or from documentation about the code.
@@ -77,8 +78,8 @@ Then look for significant behaviour the record is missing, and use `add`:
   removed one, under any wording.
 - Recorded once per product. When assets share a behaviour, it belongs to the
   one whose code does the work. An asset that offers it in its own way (a
-  screen, a command, a tool) records only what is particular to that. Check the
-  records and waiting proposals of the neighbours from `get_asset` first.
+  screen, a command, a tool) records only what is particular to that. Check
+  `get_product_record` and the product's waiting proposals first.
 
 Write the text so it stays true:
 
@@ -112,6 +113,10 @@ asset. Attach the `candidates` that built each one.
 - Read the outcome of each. `already_pending`, `already_rejected` and
   `already_recorded` mean a decision exists: leave it alone. Don't reword a
   rejected change to get it through. Fix and resend an `error`.
+- **When an earlier check at the same commit was wrong**, the change comes back
+  `already_recorded`. Read the code again. If the text really is untrue, resend
+  the `update` or `remove` with `correctsCheck: true`, the `files`, and a `note`
+  on what the check missed. Never use it to reword text that is true.
 - **What the code gets wrong is a work item, not a record change.** That covers a
   delivered spec the code doesn't meet, and any defect you run into. Confirm it
   in the code, `search` for an existing item, then `create_work_item` (`bug`, or
